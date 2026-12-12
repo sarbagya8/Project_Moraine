@@ -2,8 +2,7 @@ import "server-only";
 import { isValidScryptPasswordHash } from "./auth-protocol";
 import { whatsappConfigurationReady } from "./whatsapp-protocol";
 
-const isTrue = (value: string | undefined) =>
-  value?.trim().toLowerCase() === "true";
+const isTrue = (value: string | undefined) => value?.trim().toLowerCase() === "true";
 
 function boundedNumber(
   value: string | undefined,
@@ -12,9 +11,7 @@ function boundedNumber(
   maximum: number,
 ) {
   const parsed = Number(value);
-  return Number.isFinite(parsed)
-    ? Math.min(maximum, Math.max(minimum, parsed))
-    : fallback;
+  return Number.isFinite(parsed) ? Math.min(maximum, Math.max(minimum, parsed)) : fallback;
 }
 
 function publicAppUrl() {
@@ -58,33 +55,16 @@ export const env = {
     return boundedNumber(process.env.SOS_COOLDOWN_SECONDS, 30, 10, 3_600);
   },
   get notificationRetryCooldownSeconds() {
-    return boundedNumber(
-      process.env.NOTIFICATION_RETRY_COOLDOWN_SECONDS,
-      60,
-      30,
-      3_600,
-    );
+    return boundedNumber(process.env.NOTIFICATION_RETRY_COOLDOWN_SECONDS, 60, 30, 3_600);
   },
   get maxJsonBodyBytes() {
-    return boundedNumber(
-      process.env.MAX_JSON_BODY_BYTES,
-      32_768,
-      1_024,
-      262_144,
-    );
+    return boundedNumber(process.env.MAX_JSON_BODY_BYTES, 32_768, 1_024, 262_144);
   },
   get notificationTimeoutMs() {
-    return boundedNumber(
-      process.env.WHATSAPP_TIMEOUT_MS,
-      10_000,
-      1_000,
-      30_000,
-    );
+    return boundedNumber(process.env.WHATSAPP_TIMEOUT_MS, 10_000, 1_000, 30_000);
   },
   get databaseConfigured() {
-    return Boolean(
-      value("NEXT_PUBLIC_SUPABASE_URL") && value("SUPABASE_SERVICE_ROLE_KEY"),
-    );
+    return Boolean(value("NEXT_PUBLIC_SUPABASE_URL") && value("SUPABASE_SERVICE_ROLE_KEY"));
   },
   get deviceApiKeyConfigured() {
     return Boolean(value("DEVICE_API_KEY"));
@@ -102,28 +82,24 @@ export const env = {
     return value("SESSION_SECRET");
   },
   get sessionMaxAgeSeconds() {
-    return boundedNumber(
-      process.env.SESSION_MAX_AGE_SECONDS,
-      28_800,
-      900,
-      604_800,
-    );
+    return boundedNumber(process.env.SESSION_MAX_AGE_SECONDS, 28_800, 900, 604_800);
   },
   get authorityPasswordHashValid() {
     return isValidScryptPasswordHash(this.authorityPasswordHash);
   },
   get portalAuthConfigured() {
     return Boolean(
-      this.authorityUsername &&
-        this.authorityPasswordHashValid &&
-        this.sessionSecret.length >= 32,
+      this.authorityUsername && this.authorityPasswordHashValid && this.sessionSecret.length >= 32,
     );
   },
   get administrativeAuthConfigured() {
     return this.adminApiKeyConfigured || this.portalAuthConfigured;
   },
   get whatsappNotificationsEnabled() {
-    return isTrue(process.env.WHATSAPP_NOTIFICATIONS_ENABLED);
+    return (
+      isTrue(process.env.ALLOW_BILLABLE_MESSAGES) &&
+      isTrue(process.env.WHATSAPP_NOTIFICATIONS_ENABLED)
+    );
   },
   get whatsappAccessToken() {
     return value("WHATSAPP_ACCESS_TOKEN");
@@ -167,10 +143,10 @@ export const env = {
     if (this.demoMode) return true;
     return Boolean(
       this.whatsappNotificationsEnabled &&
-        this.whatsappAccessToken &&
-        this.whatsappPhoneNumberId &&
-        this.whatsappBusinessAccountId &&
-        this.whatsappRecipientNumber,
+      this.whatsappAccessToken &&
+      this.whatsappPhoneNumberId &&
+      this.whatsappBusinessAccountId &&
+      this.whatsappRecipientNumber,
     );
   },
   get whatsappWebhookConfigured() {

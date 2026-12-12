@@ -4,12 +4,9 @@ import test from "node:test";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url);
-const {
-  bridgeIdentitySchema,
-  bridgeLocationSchema,
-  bridgeReadingSchema,
-  bridgeSosSchema,
-} = jiti("../src/lib/validation/ble-bridge-schema.ts");
+const { bridgeIdentitySchema, bridgeLocationSchema, bridgeReadingSchema, bridgeSosSchema } = jiti(
+  "../src/lib/validation/ble-bridge-schema.ts",
+);
 const {
   bleCharacteristicCapabilities,
   ArgusJsonPacketAssembler,
@@ -26,12 +23,7 @@ const {
   gpsStatusForTimestamp,
   prioritizeBridgeQueue,
 } = jiti("../src/lib/trekker-ble.ts");
-const {
-  ARGUS_BLE,
-  ARGUS_CHARACTERISTIC_UUID,
-  ARGUS_SENSOR_STATES,
-  ARGUS_SERVICE_UUID,
-} = jiti(
+const { ARGUS_BLE, ARGUS_CHARACTERISTIC_UUID, ARGUS_SENSOR_STATES, ARGUS_SERVICE_UUID } = jiti(
   "../src/lib/bluetooth/argus-ble-config.ts",
 );
 
@@ -113,93 +105,154 @@ test("BLE discovery uses the service normally and all devices only for diagnosis
 });
 
 test("BLE identity accepts optional firmware and rejects malformed device values", () => {
-  assert.deepEqual(parseBleIdentity({ type: "device_info", deviceId: "ARGUS-01", trekkerId: "TRK-01", firmwareVersion: "2.0.0" }), {
-    deviceId: "ARGUS-01",
-    trekkerId: "TRK-01",
-    firmwareVersion: "2.0.0",
-    identitySource: "firmware",
-  });
-  assert.deepEqual(parseBleIdentity({ type: "device_info", deviceId: "ARGUS-01", trekkerId: "TRK-01" }), {
-    deviceId: "ARGUS-01",
-    trekkerId: "TRK-01",
-    firmwareVersion: null,
-    identitySource: "firmware",
-  });
-  assert.equal(parseBleIdentity({ type: "device_info", deviceId: "", trekkerId: "TRK-01", firmwareVersion: "2.0.0" }), null);
-  assert.equal(parseBleIdentity({ type: "sensor", deviceId: "ARGUS-01", firmwareVersion: "2.0.0" }), null);
-  assert.equal(bridgeIdentitySchema.safeParse({
-    deviceId: "ARGUS-01",
-    trekkerId: null,
-    firmwareVersion: "2.0.0",
-    deviceName: "ARGUS-1234",
-    identitySource: "firmware",
-  }).success, true);
-  assert.equal(bridgeIdentitySchema.safeParse({
-    deviceId: "ARGUS-01",
-    trekkerId: null,
-    firmwareVersion: null,
-    deviceName: "OTHER-1234",
-    identitySource: "assigned_device",
-  }).success, true);
-  assert.equal(bridgeIdentitySchema.safeParse({
-    deviceId: "ARGUS-01",
-    identitySource: "assigned_device",
-  }).success, true);
+  assert.deepEqual(
+    parseBleIdentity({
+      type: "device_info",
+      deviceId: "ARGUS-01",
+      trekkerId: "TRK-01",
+      firmwareVersion: "2.0.0",
+    }),
+    {
+      deviceId: "ARGUS-01",
+      trekkerId: "TRK-01",
+      firmwareVersion: "2.0.0",
+      identitySource: "firmware",
+    },
+  );
+  assert.deepEqual(
+    parseBleIdentity({ type: "device_info", deviceId: "ARGUS-01", trekkerId: "TRK-01" }),
+    {
+      deviceId: "ARGUS-01",
+      trekkerId: "TRK-01",
+      firmwareVersion: null,
+      identitySource: "firmware",
+    },
+  );
+  assert.equal(
+    parseBleIdentity({
+      type: "device_info",
+      deviceId: "",
+      trekkerId: "TRK-01",
+      firmwareVersion: "2.0.0",
+    }),
+    null,
+  );
+  assert.equal(
+    parseBleIdentity({ type: "sensor", deviceId: "ARGUS-01", firmwareVersion: "2.0.0" }),
+    null,
+  );
+  assert.equal(
+    bridgeIdentitySchema.safeParse({
+      deviceId: "ARGUS-01",
+      trekkerId: null,
+      firmwareVersion: "2.0.0",
+      deviceName: "ARGUS-1234",
+      identitySource: "firmware",
+    }).success,
+    true,
+  );
+  assert.equal(
+    bridgeIdentitySchema.safeParse({
+      deviceId: "ARGUS-01",
+      trekkerId: null,
+      firmwareVersion: null,
+      deviceName: "OTHER-1234",
+      identitySource: "assigned_device",
+    }).success,
+    true,
+  );
+  assert.equal(
+    bridgeIdentitySchema.safeParse({
+      deviceId: "ARGUS-01",
+      identitySource: "assigned_device",
+    }).success,
+    true,
+  );
 });
 
 test("BLE characteristic properties make READ optional and NOTIFY mandatory", () => {
-  assert.deepEqual(
-    bleCharacteristicCapabilities({ read: true, notify: true }),
-    { canRead: true, canNotify: true },
-  );
-  assert.deepEqual(
-    bleCharacteristicCapabilities({ read: false, notify: true }),
-    { canRead: false, canNotify: true },
-  );
-  assert.deepEqual(
-    bleCharacteristicCapabilities({ read: true, indicate: true }),
-    { canRead: true, canNotify: false },
-  );
+  assert.deepEqual(bleCharacteristicCapabilities({ read: true, notify: true }), {
+    canRead: true,
+    canNotify: true,
+  });
+  assert.deepEqual(bleCharacteristicCapabilities({ read: false, notify: true }), {
+    canRead: false,
+    canNotify: true,
+  });
+  assert.deepEqual(bleCharacteristicCapabilities({ read: true, indicate: true }), {
+    canRead: true,
+    canNotify: false,
+  });
 });
 
 test("MAX30102 valid, no-finger, weak-signal, and invalid payloads stay distinct", () => {
   const base = { deviceId: "ARGUS-01", trekkerId: "TRK-01", capturedAt: now, temperature: null };
-  assert.equal(parseBleReading({ ...base, heartRate: 82, spo2: 97, sensorState: "valid" })?.heartRate, 82);
-  assert.equal(parseBleReading({ ...base, heartRate: null, spo2: null, sensorState: "no_finger" })?.sensorState, "no_finger");
-  assert.equal(parseBleReading({ ...base, heartRate: null, spo2: null, sensorState: "weak_signal" })?.sensorState, "weak_signal");
-  assert.equal(parseBleReading({ ...base, heartRate: null, spo2: null, sensorState: "sensor_unavailable" })?.sensorState, "sensor_unavailable");
-  assert.equal(parseBleReading({ ...base, heartRate: 88, spo2: 97, sensorState: "no_finger" }), null);
+  assert.equal(
+    parseBleReading({ ...base, heartRate: 82, spo2: 97, sensorState: "valid" })?.heartRate,
+    82,
+  );
+  assert.equal(
+    parseBleReading({ ...base, heartRate: null, spo2: null, sensorState: "no_finger" })
+      ?.sensorState,
+    "no_finger",
+  );
+  assert.equal(
+    parseBleReading({ ...base, heartRate: null, spo2: null, sensorState: "weak_signal" })
+      ?.sensorState,
+    "weak_signal",
+  );
+  assert.equal(
+    parseBleReading({ ...base, heartRate: null, spo2: null, sensorState: "sensor_unavailable" })
+      ?.sensorState,
+    "sensor_unavailable",
+  );
+  assert.equal(
+    parseBleReading({ ...base, heartRate: 88, spo2: 97, sensorState: "no_finger" }),
+    null,
+  );
   assert.equal(parseBleReading({ ...base, heartRate: 500, spo2: 97, sensorState: "valid" }), null);
 });
 
 test("physical SOS BLE parser enforces source and event identity", () => {
-  const valid = { eventId: "ARGUS-01-sos-abc123", deviceId: "ARGUS-01", trekkerId: "TRK-01", pressedAt: now, source: "physical_button" };
+  const valid = {
+    eventId: "ARGUS-01-sos-abc123",
+    deviceId: "ARGUS-01",
+    trekkerId: "TRK-01",
+    pressedAt: now,
+    source: "physical_button",
+  };
   assert.equal(parseBleSos(valid)?.eventId, valid.eventId);
   assert.equal(parseBleSos({ ...valid, source: "web_button" }), null);
   assert.equal(parseBleSos({ ...valid, eventId: "bad event" }), null);
 });
 
 test("single confirmed characteristic dispatches existing JSON sensor and SOS packets", () => {
-  const sensor = parseArgusPacket({
-    type: "sensor",
-    heartRate: 78,
-    spo2: 97,
-    temperature: null,
-    temperatureType: null,
-    altitude: null,
-    capturedAt: 1234,
-    sensorState: "valid",
-  }, "ARGUS-01");
+  const sensor = parseArgusPacket(
+    {
+      type: "sensor",
+      heartRate: 78,
+      spo2: 97,
+      temperature: null,
+      temperatureType: null,
+      altitude: null,
+      capturedAt: 1234,
+      sensorState: "valid",
+    },
+    "ARGUS-01",
+  );
   assert.equal(sensor?.type, "sensor");
   assert.equal(sensor?.reading.heartRate, 78);
 
-  const sos = parseArgusPacket({
-    type: "sos",
-    eventId: "ARGUS-01-ABCDEF01-1",
-    trekkerId: null,
-    pressedAt: 4321,
-    source: "physical_button",
-  }, "ARGUS-01");
+  const sos = parseArgusPacket(
+    {
+      type: "sos",
+      eventId: "ARGUS-01-ABCDEF01-1",
+      trekkerId: null,
+      pressedAt: 4321,
+      source: "physical_button",
+    },
+    "ARGUS-01",
+  );
   assert.equal(sos?.type, "sos");
   assert.equal(sos?.sos.eventId, "ARGUS-01-ABCDEF01-1");
   assert.equal(parseArgusPacket({ value: "unknown" }, "ARGUS-01"), null);
@@ -225,17 +278,11 @@ test("compact INFO, DATA, SOS, and deployed CSV packets parse without identity o
   assert.equal(unavailable?.type, "sensor");
   assert.equal(unavailable?.reading.heartRate, null);
 
-  const sos = parseArgusPacket(
-    parseArgusTextPacket("SOS|ABCD123456780001"),
-    "ARGUS-01",
-  );
+  const sos = parseArgusPacket(parseArgusTextPacket("SOS|ABCD123456780001"), "ARGUS-01");
   assert.equal(sos?.type, "sos");
   assert.equal(sos?.sos.eventId, "ABCD123456780001");
 
-  assert.equal(
-    parseArgusPacket(parseArgusTextPacket("88,97,valid"), "ARGUS-01")?.type,
-    "sensor",
-  );
+  assert.equal(parseArgusPacket(parseArgusTextPacket("88,97,valid"), "ARGUS-01")?.type, "sensor");
   assert.equal(parseArgusTextPacket("DATA|bad|97|valid"), null);
   assert.equal(parseArgusTextPacket("not-an-argus-packet"), null);
 });
@@ -274,7 +321,10 @@ test("actual telemetry derives no-finger and invalid states without displaying z
   );
   assert.equal(invalid?.sensorState, "invalid");
   assert.equal(invalid?.heartRate, null);
-  assert.equal(normalizeEsp32TelemetryPacket({ ...actualEsp32Packet, hr: "bad" }, "ARGUS-01"), null);
+  assert.equal(
+    normalizeEsp32TelemetryPacket({ ...actualEsp32Packet, hr: "bad" }, "ARGUS-01"),
+    null,
+  );
 });
 
 test("BLE JSON assembler cleans terminators and reassembles multiple chunks", () => {
@@ -324,15 +374,11 @@ test("offline bridge queue always prioritizes SOS", () => {
 });
 
 test("firmware is BLE-only and contains no network or GPS secrets", () => {
-  const firmware = [
-    "TrekProof_ARGUS.ino",
-    "BLEDriver.cpp",
-    "MAX30102Driver.cpp",
-    "Config.h",
-  ].map((file) => readFileSync(
-    new URL(`../esp32/TrekProof_ARGUS/${file}`, import.meta.url),
-    "utf8",
-  )).join("\n");
+  const firmware = ["TrekProof_ARGUS.ino", "BLEDriver.cpp", "MAX30102Driver.cpp", "Config.h"]
+    .map((file) =>
+      readFileSync(new URL(`../esp32/TrekProof_ARGUS/${file}`, import.meta.url), "utf8"),
+    )
+    .join("\n");
   assert.match(firmware, /BLEDevice/);
   assert.match(firmware, /MAX30105/);
   assert.match(firmware, /maxim_heart_rate_and_oxygen_saturation/);
@@ -420,7 +466,10 @@ test("bridge routes authenticate device ownership server-side", () => {
 });
 
 test("BLE verification route is server-side and exposes only a minimal result", () => {
-  const route = readFileSync(new URL("../src/app/api/trekker/device/verify/route.ts", import.meta.url), "utf8");
+  const route = readFileSync(
+    new URL("../src/app/api/trekker/device/verify/route.ts", import.meta.url),
+    "utf8",
+  );
   assert.match(route, /authorizedBridgeDevice/);
   assert.match(route, /verified: true/);
   assert.match(route, /if \(identity\.data\.firmwareVersion\)/);
@@ -441,7 +490,8 @@ test("bridge removes BLE and online listeners during disconnect cleanup", () => 
   assert.doesNotMatch(bridge, /valid device ID and firmware version/);
   assert.match(bridge, /Automatic reconnect failed/);
   assert.match(bridge, /permission_denied/);
-  assert.match(bridge, /Physical SOS saved safely/);
+  assert.match(bridge, /Offline.*another emergency channel/);
+  assert.doesNotMatch(bridge, /Physical SOS saved safely/);
 });
 
 test("physical SOS metadata cannot overwrite a different active hardware event", () => {
@@ -455,36 +505,44 @@ test("physical SOS metadata cannot overwrite a different active hardware event",
 
 test("trekker dashboard distinguishes live BLE, stale storage, reconnect, and GPS denial", () => {
   const bridge = readFileSync(new URL("../src/lib/trekker-ble.ts", import.meta.url), "utf8");
-  const panel = readFileSync(new URL("../src/components/trekker/device-connection-panel.tsx", import.meta.url), "utf8");
-  const portal = readFileSync(new URL("../src/components/trekker/trekker-portal.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(
+    new URL("../src/components/trekker/device-connection-panel.tsx", import.meta.url),
+    "utf8",
+  );
+  const portal = readFileSync(
+    new URL("../src/components/trekker/trekker-portal.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(bridge, /Live MAX30102 data received/);
   assert.match(panel, /Reconnect/);
   assert.match(panel, /connectInFlight\.current/);
   assert.match(portal, /readingStale/);
-  assert.match(portal, /Location permission was denied or no GPS fix was available/);
+  assert.match(portal, /useLocation\(trekkerId, load\)/);
+  const gps = readFileSync(
+    new URL("../src/components/trekker/use-location.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(gps, /Location permission was denied or no GPS fix was available/);
 });
 
 test("GPS freshness distinguishes missing, available, and stale fixes", () => {
   const now = Date.parse("2026-08-01T12:00:00Z");
   assert.equal(gpsStatusForTimestamp(null, 120_000, now), "unavailable");
-  assert.equal(
-    gpsStatusForTimestamp("2026-08-01T11:59:30Z", 120_000, now),
-    "available",
-  );
-  assert.equal(
-    gpsStatusForTimestamp("2026-08-01T11:55:00Z", 120_000, now),
-    "stale",
-  );
+  assert.equal(gpsStatusForTimestamp("2026-08-01T11:59:30Z", 120_000, now), "available");
+  assert.equal(gpsStatusForTimestamp("2026-08-01T11:55:00Z", 120_000, now), "stale");
 });
 
 test("physical SOS accepts explicitly unavailable GPS", () => {
-  assert.equal(bridgeSosSchema.safeParse({
-    eventId: "ARGUS-01-ABCDEF01-1",
-    deviceId: "ARGUS-01",
-    pressedAt: now,
-    source: "physical_button",
-    location: null,
-  }).success, true);
+  assert.equal(
+    bridgeSosSchema.safeParse({
+      eventId: "ARGUS-01-ABCDEF01-1",
+      deviceId: "ARGUS-01",
+      pressedAt: now,
+      source: "physical_button",
+      location: null,
+    }).success,
+    true,
+  );
 });
 
 test("hardware SOS migration enforces event and notification idempotency", () => {
@@ -528,15 +586,23 @@ test("TrekProof telemetry migration preserves RLS and adds only packet fields", 
 });
 
 test("SOS persistence occurs before the WhatsApp provider call", () => {
-  const service = readFileSync(
-    new URL("../src/lib/sos-service.ts", import.meta.url),
-    "utf8",
-  );
+  const service = readFileSync(new URL("../src/lib/sos-service.ts", import.meta.url), "utf8");
   const snapshot = service.indexOf('operation: "store SOS snapshot"');
   const providerCall = service.indexOf("sendWhatsAppSosAlert(phoneNumber");
   assert.ok(snapshot >= 0);
   assert.ok(providerCall > snapshot);
   assert.match(service, /if \(atomic\.duplicate\)/);
   assert.match(service, /notificationAttemptId/);
-  assert.match(service, /notificationStatus = "failed"/);
+  assert.match(service, /if\s*\(statusError\)\s*throw statusError/);
+  assert.doesNotMatch(service, /notificationStatus = "failed"/);
+});
+
+test("An absent barometer cannot report a sea level fix or a zero temperature", () => {
+  const sample = normalizeEsp32TelemetryPacket(
+    { ...actualEsp32Packet, pressure: 0, current_altitude: 0, temperature: 0 },
+    "ARGUS-01",
+  );
+  assert.equal(sample?.temperature, null);
+  assert.equal(sample?.altitude, null);
+  assert.equal(sample?.pressure, null);
 });

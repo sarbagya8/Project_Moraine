@@ -49,62 +49,16 @@ function graphEndpoint() {
 }
 
 function safeProviderMessage(message: string) {
-  return message
-    .slice(0, 300)
-    .replace(/\+?\d[\d\s()-]{8,}\d/g, (value) => {
-      const digits = value.replace(/\D/g, "");
-      return digits.length > 4 ? `***${digits.slice(-4)}` : "****";
-    });
-}
-
-function stringifyLog(details: Record<string, unknown>) {
-  try {
-    return JSON.stringify(details);
-  } catch {
-    return String(details);
-  }
-}
-
-function serializeError(error: unknown) {
-  if (error instanceof Error) {
-    return {
-      name: error.name,
-      message: error.message,
-      stack: error.stack,
-    };
-  }
-  return {
-    name: "UnknownError",
-    message: String(error),
-  };
-}
-
-function logSendConfiguration(recipient: string, context?: RequestContext) {
-  // Keep enough operational context to diagnose a server-side send without
-  // ever writing an access token or a full recipient number to logs.
-  const details = {
-    event: "whatsapp.send_entered",
-    notificationsEnabled: env.whatsappNotificationsEnabled,
-    demoMode: env.demoMode,
-    accessTokenPresent: Boolean(env.whatsappAccessToken),
-    accessTokenLength: env.whatsappAccessToken.length,
-    phoneNumberIdPresent: Boolean(env.whatsappPhoneNumberId),
-    phoneNumberIdLastFour: env.whatsappPhoneNumberId.slice(-4) || null,
-    businessAccountIdPresent: Boolean(env.whatsappBusinessAccountId),
-    templateNamePresent: Boolean(env.whatsappTemplateName),
-    recipientSource: "WHATSAPP_RECIPIENT_NUMBER",
-    recipientLength: recipient.length,
-    recipientLastFour: recipient.slice(-4) || null,
-    templateName: env.whatsappTemplateName,
-    templateLanguage: env.whatsappTemplateLanguage,
-    graphApiUrl: graphEndpoint(),
-  };
-  if (context) logInfo(context, "whatsapp.send_entered", details);
-  else console.info("[WhatsApp] send_entered", stringifyLog(details));
+  return message.slice(0, 300).replace(/\+?\d[\d\s()-]{8,}\d/g, (value) => {
+    const digits = value.replace(/\D/g, "");
+    return digits.length > 4 ? `***${digits.slice(-4)}` : "****";
+  });
 }
 
 export function configuredWhatsAppRecipient() {
-  return normalizeWhatsAppRecipient(env.whatsappRecipientNumber);
+  return env.whatsappNotificationsEnabled || env.demoMode
+    ? normalizeWhatsAppRecipient(env.whatsappRecipientNumber)
+    : null;
 }
 
 function smokeTestPayload(recipient: string) {
@@ -143,11 +97,10 @@ function metaError(body: unknown, status: number) {
   };
   const errorData = details.error_data;
   const metaDetails =
-    errorData && typeof errorData === "object" &&
+    errorData &&
+    typeof errorData === "object" &&
     typeof (errorData as Record<string, unknown>).details === "string"
-      ? safeProviderMessage(
-          (errorData as Record<string, unknown>).details as string,
-        )
+      ? safeProviderMessage((errorData as Record<string, unknown>).details as string)
       : undefined;
   return {
     message:
@@ -157,16 +110,10 @@ function metaError(body: unknown, status: number) {
     summary: {
       httpStatus: status,
       code: typeof details.code === "number" ? details.code : undefined,
-      subcode:
-        typeof details.error_subcode === "number"
-          ? details.error_subcode
-          : undefined,
+      subcode: typeof details.error_subcode === "number" ? details.error_subcode : undefined,
       type: typeof details.type === "string" ? details.type : undefined,
       details: metaDetails,
-      traceId:
-        typeof details.fbtrace_id === "string"
-          ? details.fbtrace_id
-          : undefined,
+      traceId: typeof details.fbtrace_id === "string" ? details.fbtrace_id : undefined,
     },
   };
 }
@@ -176,13 +123,6 @@ async function sendTemplate(
   configured = env.whatsappConfigured,
   context?: RequestContext,
 ): Promise<NotificationResult> {
-  const recipient =
-    payload && typeof payload === "object" && "to" in payload &&
-    typeof payload.to === "string"
-      ? payload.to
-      : "";
-  logSendConfiguration(recipient, context);
-
   if (env.demoMode) {
     return {
       success: true,
@@ -214,17 +154,15 @@ async function sendTemplate(
       cache: "no-store",
     });
     const body = (await response.json().catch(() => null)) as
-      | (Record<string, unknown> & { messages?: Array<{ id?: string }> })
-      | null;
+      (Record<string, unknown> & { messages?: Array<{ id?: string }> }) | null;
     const providerMessageId = body?.messages?.[0]?.id;
     const responseDetails = {
       httpStatus: response.status,
       providerMessageIdReceived: Boolean(providerMessageId),
-      ...(providerMessageId ? { providerMessageId } : {}),
     };
     if (context) logInfo(context, "whatsapp.meta_response", responseDetails);
-    else console.info("[WhatsApp] meta_response", stringifyLog(responseDetails));
-    if (!response.ok || !providerMessageId) {
+
+    if (!response.ok || typeof providerMessageId !== "string" || !providerMessageId.trim()) {
       const parsed = metaError(body, response.status);
       const failureDetails = {
         event: "whatsapp.meta_rejected",
@@ -237,7 +175,7 @@ async function sendTemplate(
         message: parsed.message,
       };
       if (context) logWarning(context, "whatsapp.meta_rejected", failureDetails);
-      else console.warn("[WhatsApp] meta_rejected", stringifyLog(failureDetails));
+
       return {
         success: false,
         status: "failed",
@@ -248,10 +186,7 @@ async function sendTemplate(
     }
     return {
       success: true,
-      // Meta returns a message id only after accepting the request.  In this
-      // pipeline that is the durable `sent` transition; later webhook events
-      // advance it to delivered, read, or failed.
-      status: "sent",
+      status: "accepted",
       provider: "whatsapp",
       providerMessageId,
       providerSummary: {
@@ -263,10 +198,9 @@ async function sendTemplate(
     const failureDetails = {
       timedOut: error instanceof Error && error.name === "AbortError",
       errorName: error instanceof Error ? error.name : "UnknownError",
-      ...serializeError(error),
     };
     if (context) logWarning(context, "whatsapp.request_failed", failureDetails);
-    else console.warn("[WhatsApp] request_failed", stringifyLog(failureDetails));
+
     return {
       success: false,
       status: "failed",
@@ -334,19 +268,9 @@ export async function sendWhatsAppSmokeTest(recipient: string) {
       error: "WHATSAPP_RECIPIENT_NUMBER is invalid.",
     } satisfies NotificationResult;
   }
-  return sendTemplate(
-    smokeTestPayload(normalized),
-    env.whatsappSmokeTestConfigured,
-  );
+  return sendTemplate(smokeTestPayload(normalized), env.whatsappSmokeTestConfigured);
 }
 
-export function verifyMetaSignature(
-  rawBody: Uint8Array,
-  signature: string | null,
-) {
-  return verifyWebhookSignature(
-    rawBody,
-    signature,
-    env.metaAppSecret,
-  );
+export function verifyMetaSignature(rawBody: Uint8Array, signature: string | null) {
+  return verifyWebhookSignature(rawBody, signature, env.metaAppSecret);
 }

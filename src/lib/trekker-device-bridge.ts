@@ -1,13 +1,8 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import {
-  withHardwareSchemaFallback,
-} from "./database-schema";
+import { withHardwareSchemaFallback } from "./database-schema";
 import { requestSession } from "./portal-auth";
-import type {
-  bridgeLocationSchema,
-  bridgeReadingSchema,
-} from "./validation/ble-bridge-schema";
+import type { bridgeLocationSchema, bridgeReadingSchema } from "./validation/ble-bridge-schema";
 import type { z } from "zod";
 
 export {
@@ -32,7 +27,8 @@ export async function authorizedBridgeDevice(
 
   const { data, error } = await db
     .from("devices")
-    .select("id, trekker_id")
+    .select("id, trekker_id,trekkers!inner(is_active)")
+    .eq("trekkers.is_active", true)
     .eq("id", deviceId)
     .eq("trekker_id", session.subject)
     .eq("is_active", true)
@@ -47,7 +43,9 @@ export async function storeBridgeReading(
   input: z.infer<typeof bridgeReadingSchema>,
   requestId: string,
 ) {
-  const { data, error } = await db.from("sensor_readings").insert({
+  const { data, error } = await db
+    .from("sensor_readings")
+    .insert({
       trekker_id: owner.trekkerId,
       device_id: owner.deviceId,
       heart_rate: input.heartRate,
@@ -69,7 +67,9 @@ export async function storeBridgeReading(
       sos_active: input.sosActive ?? false,
       captured_at: input.capturedAt,
       request_id: requestId,
-    }).select("id").single<{ id: string }>();
+    })
+    .select("id")
+    .single<{ id: string }>();
   if (error && error.code !== "23505") throw error;
 
   let storedId = data?.id ?? null;
@@ -78,6 +78,7 @@ export async function storeBridgeReading(
       .from("sensor_readings")
       .select("id")
       .eq("request_id", requestId)
+      .eq("trekker_id", owner.trekkerId)
       .maybeSingle<{ id: string }>();
     if (lookupError) throw lookupError;
     storedId = existing?.id ?? null;
@@ -118,16 +119,13 @@ export async function storeBridgeLocation(
   let result;
   try {
     result = await withHardwareSchemaFallback({
-      enriched: () => db
-        .from("locations")
-        .insert({ ...location, device_id: owner.deviceId })
-        .select("id")
-        .single<{ id: string }>(),
-      legacy: () => db
-        .from("locations")
-        .insert(location)
-        .select("id")
-        .single<{ id: string }>(),
+      enriched: () =>
+        db
+          .from("locations")
+          .insert({ ...location, device_id: owner.deviceId })
+          .select("id")
+          .single<{ id: string }>(),
+      legacy: () => db.from("locations").insert(location).select("id").single<{ id: string }>(),
       adaptLegacy: (row) => row,
       operation: "store browser location",
       table: "locations",
@@ -138,6 +136,7 @@ export async function storeBridgeLocation(
       .from("locations")
       .select("id")
       .eq("request_id", requestId)
+      .eq("trekker_id", owner.trekkerId)
       .maybeSingle<{ id: string }>();
     if (lookupError) throw lookupError;
     return {

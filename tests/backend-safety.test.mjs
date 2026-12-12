@@ -5,34 +5,17 @@ import test from "node:test";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url);
-const { routePositions, validCoordinate } = jiti(
-  "../src/lib/rescue-data.ts",
-);
-const { idempotencyKey, suppliedIdempotencyKey } = jiti(
-  "../src/lib/idempotency.ts",
-);
+const { routePositions, validCoordinate } = jiti("../src/lib/rescue-data.ts");
+const { idempotencyKey, suppliedIdempotencyKey } = jiti("../src/lib/idempotency.ts");
 const { ageSeconds, universalMapUrl } = jiti("../src/lib/map-links.ts");
-const {
-  aggregateNotificationStatus,
-  cooldownRemainingSeconds,
-} = jiti("../src/lib/notification.ts");
-const { canonicalNepalMobile, maskPhone, normalizeNepalMobile } = jiti(
-  "../src/lib/phone.ts",
+const { aggregateNotificationStatus, cooldownRemainingSeconds } = jiti(
+  "../src/lib/notification.ts",
 );
-const {
-  buildSosMessage,
-  calculateSeverity,
-  locationStatus,
-} = jiti("../src/lib/sos-rules.ts");
-const { locationSchema } = jiti(
-  "../src/lib/validation/location-schema.ts",
-);
-const { readingSchema } = jiti(
-  "../src/lib/validation/reading-schema.ts",
-);
-const {
-  updateSosStatusSchema,
-} = jiti("../src/lib/validation/sos-schema.ts");
+const { canonicalNepalMobile, maskPhone, normalizeNepalMobile } = jiti("../src/lib/phone.ts");
+const { buildSosMessage, calculateSeverity, locationStatus } = jiti("../src/lib/sos-rules.ts");
+const { locationSchema } = jiti("../src/lib/validation/location-schema.ts");
+const { readingSchema } = jiti("../src/lib/validation/reading-schema.ts");
+const { updateSosStatusSchema } = jiti("../src/lib/validation/sos-schema.ts");
 const {
   extractWhatsAppStatusEvents,
   normalizeWhatsAppRecipient,
@@ -72,10 +55,7 @@ test("sensor validation accepts valid values and rejects impossible values", () 
     capturedAt: timestamp,
   };
   assert.equal(readingSchema.safeParse(valid).success, true);
-  assert.equal(
-    readingSchema.safeParse({ ...valid, heartRate: 241 }).success,
-    false,
-  );
+  assert.equal(readingSchema.safeParse({ ...valid, heartRate: 241 }).success, false);
   assert.equal(readingSchema.safeParse({ ...valid, spo2: 49 }).success, false);
 });
 
@@ -149,14 +129,7 @@ test("severity score is deterministic, bounded, and reports insufficient data", 
 test("stale-data helpers identify fresh, stale, unavailable, and invalid data", () => {
   assert.equal(locationStatus(false, false), "unavailable");
   assert.equal(locationStatus(true, false, timestamp), "fresh");
-  assert.match(
-    locationStatus(
-      true,
-      true,
-      new Date(Date.now() - 300_000).toISOString(),
-    ),
-    /^stale/,
-  );
+  assert.match(locationStatus(true, true, new Date(Date.now() - 300_000).toISOString()), /^stale/);
   assert.equal(ageSeconds("not-a-date"), Number.MAX_SAFE_INTEGER);
 });
 
@@ -183,7 +156,7 @@ test("SOS message contains the documented MORAINE fields and disclaimer", () => 
   assert.match(message, /not a medical diagnosis/);
 });
 
-test("notification aggregation records an accepted Meta request as sent, not delivered", () => {
+test("notification aggregation retains a verified sent status", () => {
   assert.equal(
     aggregateNotificationStatus([
       { success: false, status: "failed", provider: "whatsapp" },
@@ -195,7 +168,7 @@ test("notification aggregation records an accepted Meta request as sent, not del
 });
 
 test("SOS WhatsApp payload uses the approved argus_sos_alert template parameters", () => {
-  const payload = buildSosTemplatePayload("9779860582174", {
+  const payload = buildSosTemplatePayload("9779800000000", {
     name: "Demo Trekker",
     trekkerId: "TRK-DEMO-001",
     deviceId: "ARGUS-ESP32-DEMO-01",
@@ -230,7 +203,7 @@ test("SOS WhatsApp payload uses the approved argus_sos_alert template parameters
 
 test("SOS WhatsApp payload adds a dynamic dashboard URL button only for non-argus_sos_alert templates", () => {
   const payload = buildSosTemplatePayload(
-    "9779860582174",
+    "9779800000000",
     {
       name: "Demo Trekker",
       trekkerId: "TRK-DEMO-001",
@@ -263,14 +236,8 @@ test("SOS WhatsApp payload adds a dynamic dashboard URL button only for non-argu
 
 test("notification retry cooldown blocks rapid retries and then expires", () => {
   const now = Date.parse("2026-07-29T10:00:00Z");
-  assert.equal(
-    cooldownRemainingSeconds("2026-07-29T09:59:45Z", 60, now),
-    45,
-  );
-  assert.equal(
-    cooldownRemainingSeconds("2026-07-29T09:58:00Z", 60, now),
-    0,
-  );
+  assert.equal(cooldownRemainingSeconds("2026-07-29T09:59:45Z", 60, now), 45);
+  assert.equal(cooldownRemainingSeconds("2026-07-29T09:58:00Z", 60, now), 0);
 });
 
 test("notification retry uses only the fixed configured prototype recipient", () => {
@@ -296,7 +263,10 @@ test("SOS migration preserves atomic request-id and cooldown duplicate handling"
 
 test("latest SOS migration reuses every unresolved SOS and permits in-flight attempts", () => {
   const migration = readFileSync(
-    new URL("../supabase/migrations/012_single_active_sos_and_pending_attempts.sql", import.meta.url),
+    new URL(
+      "../supabase/migrations/012_single_active_sos_and_pending_attempts.sql",
+      import.meta.url,
+    ),
     "utf8",
   );
   assert.match(migration, /pg_advisory_xact_lock/);
@@ -314,21 +284,12 @@ test("WhatsApp configuration requires all live provider fields", () => {
     phoneNumberId: "123",
     businessAccountId: "456",
     templateName: "argus_sos_alert",
-    recipientNumber: "9779860582174",
+    recipientNumber: "9779800000000",
   };
   assert.equal(whatsappConfigurationReady(base), true);
-  assert.equal(
-    whatsappConfigurationReady({ ...base, accessToken: "" }),
-    false,
-  );
-  assert.equal(
-    whatsappConfigurationReady({ ...base, recipientNumber: "" }),
-    false,
-  );
-  assert.equal(
-    whatsappConfigurationReady({ ...base, demoMode: true, accessToken: "" }),
-    true,
-  );
+  assert.equal(whatsappConfigurationReady({ ...base, accessToken: "" }), false);
+  assert.equal(whatsappConfigurationReady({ ...base, recipientNumber: "" }), false);
+  assert.equal(whatsappConfigurationReady({ ...base, demoMode: true, accessToken: "" }), true);
 });
 
 test("verified webhook signatures use HMAC SHA-256", () => {
@@ -346,9 +307,7 @@ test("WhatsApp webhook status mapping validates shape and prevents downgrades", 
         changes: [
           {
             value: {
-              statuses: [
-                { id: "wamid.1", status: "delivered", timestamp: "1700000000" },
-              ],
+              statuses: [{ id: "wamid.1", status: "delivered", timestamp: "1700000000" }],
             },
           },
         ],
@@ -367,9 +326,7 @@ test("WhatsApp webhook status mapping validates shape and prevents downgrades", 
         changes: [
           {
             value: {
-              statuses: [
-                { id: "wamid.2", status: "sent", timestamp: "9".repeat(400) },
-              ],
+              statuses: [{ id: "wamid.2", status: "sent", timestamp: "9".repeat(400) }],
             },
           },
         ],
@@ -383,22 +340,39 @@ test("case status validation supports the remote-health lifecycle", () => {
   for (const status of ["new", "acknowledged", "in_progress", "resolved", "cancelled"]) {
     assert.equal(updateSosStatusSchema.safeParse({ status }).success, true);
   }
-  assert.equal(
-    updateSosStatusSchema.safeParse({ status: "unknown" }).success,
-    false,
-  );
+  assert.equal(updateSosStatusSchema.safeParse({ status: "unknown" }).success, false);
 });
 
 test("shared telemetry normalization keeps User and Responder values identical", () => {
   const capturedAt = new Date().toISOString();
   const reading = normalizeStoredReading({
-    device_id: "ARGUS-01", heart_rate: 82, spo2: 97, altitude: 1410, temperature: 22.5,
-    pressure: 850, start_altitude: 1400, current_altitude: 1410, average_speed: 1.1,
-    distance: 120, ams_status: "normal", fall_detected: false, fall_type: null,
-    sos_countdown: false, sos_active: false, sensor_state: "valid", captured_at: capturedAt,
+    device_id: "ARGUS-01",
+    heart_rate: 82,
+    spo2: 97,
+    altitude: 1410,
+    temperature: 22.5,
+    pressure: 850,
+    start_altitude: 1400,
+    current_altitude: 1410,
+    average_speed: 1.1,
+    distance: 120,
+    ams_status: "normal",
+    fall_detected: false,
+    fall_type: null,
+    sos_countdown: false,
+    sos_active: false,
+    sensor_state: "valid",
+    captured_at: capturedAt,
   });
   assert.deepEqual(
-    [reading.heartRate, reading.spo2, reading.pressure, reading.temperature, reading.fallDetected, reading.deviceId],
+    [
+      reading.heartRate,
+      reading.spo2,
+      reading.pressure,
+      reading.temperature,
+      reading.fallDetected,
+      reading.deviceId,
+    ],
     [82, 97, 850, 22.5, false, "ARGUS-01"],
   );
   assert.equal(freshnessState(capturedAt, 120), "live");
@@ -406,10 +380,26 @@ test("shared telemetry normalization keeps User and Responder values identical",
 });
 
 test("Nearby Care normalizes real provider rows and sorts by distance", () => {
-  const facilities = normalizeOverpassFacilities([
-    { type: "node", id: 2, lat: 27.72, lon: 85.33, tags: { healthcare: "clinic", name: "Clinic B" } },
-    { type: "node", id: 1, lat: 27.7101, lon: 85.3201, tags: { amenity: "hospital", name: "Hospital A" } },
-  ], 27.71, 85.32);
+  const facilities = normalizeOverpassFacilities(
+    [
+      {
+        type: "node",
+        id: 2,
+        lat: 27.72,
+        lon: 85.33,
+        tags: { healthcare: "clinic", name: "Clinic B" },
+      },
+      {
+        type: "node",
+        id: 1,
+        lat: 27.7101,
+        lon: 85.3201,
+        tags: { amenity: "hospital", name: "Hospital A" },
+      },
+    ],
+    27.71,
+    85.32,
+  );
   assert.equal(facilities[0].name, "Hospital A");
   assert.equal(facilities[0].type, "Hospital");
   assert.ok(distanceMeters(27.71, 85.32, 27.7101, 85.3201) < 100);
@@ -417,8 +407,14 @@ test("Nearby Care normalizes real provider rows and sorts by distance", () => {
 });
 
 test("remote health migration adds the case lifecycle without weakening RLS", () => {
-  const migration = readFileSync(new URL("../supabase/migrations/016_remote_health_access_extensions.sql", import.meta.url), "utf8");
-  assert.match(migration, /status in \('new','acknowledged','in_progress','resolved','cancelled'\)/);
+  const migration = readFileSync(
+    new URL("../supabase/migrations/016_remote_health_access_extensions.sql", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    migration,
+    /status in \('new','acknowledged','in_progress','resolved','cancelled'\)/,
+  );
   assert.match(migration, /create table if not exists public\.case_events/);
   assert.match(migration, /alter table public\.case_events enable row level security/);
   assert.match(migration, /revoke all on table public\.case_events from anon, authenticated/);
@@ -426,10 +422,7 @@ test("remote health migration adds the case lifecycle without weakening RLS", ()
 });
 
 test("demo SOS requests require authority access", () => {
-  const route = readFileSync(
-    new URL("../src/app/api/sos/route.ts", import.meta.url),
-    "utf8",
-  );
+  const route = readFileSync(new URL("../src/app/api/sos/route.ts", import.meta.url), "utf8");
   assert.match(route, /source === "demo"/);
   assert.match(route, /authorityAccessError\(request\)/);
 });

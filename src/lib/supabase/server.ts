@@ -15,7 +15,7 @@ export function getSupabaseServer() {
     client = createClient(url, key, {
       auth: { autoRefreshToken: false, persistSession: false },
       global: {
-        headers: { "X-Client-Info": "argus-server" },
+        headers: { "X-Client-Info": "moraine-server" },
       },
     });
     clientKey = cacheKey;
@@ -30,6 +30,6 @@ export function getSupabaseAuthClient() {
   if (!url || !key) throw new Error("AUTH_NOT_CONFIGURED");
   return createClient(url, key, {
     auth: { autoRefreshToken: false, persistSession: false },
-    global: { headers: { "X-Client-Info": "argus-auth" } },
+    global: { headers: { "X-Client-Info": "moraine-auth" } },
   });
 }

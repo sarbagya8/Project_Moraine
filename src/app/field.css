@@ -1,0 +1,51 @@
+:root {
+  --lime: #d0fa74;
+  --pine: #0c2825;
+  --ink: #12201f;
+  --mono: "IBM Plex Mono", monospace;
+  --sea: #076575;
+}
+body {
+  font-variant-numeric: tabular-nums;
+}
+button,
+summary {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+:focus-visible {
+  outline: 3px solid #008fa5;
+  outline-offset: 3px;
+}
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-weight: 850;
+  letter-spacing: 0.13em;
+  font-size: 1.24rem;
+  color: var(--pine);
+  line-height: 1;
+  text-decoration: none;
+}
+.wordmark.dark {
+  color: white;
+}
+.wordmark.dark svg {
+  color: var(--lime);
+}
+.wordmark.sm {
+  font-size: 1rem;
+}
+.wordmark.sm svg {
+  width: 31px;
+}
+.wordmark small {
+  font-size: 0.74rem;
+  font-weight: 650;
+  letter-spacing: 0;
+  opacity: 0.84;
+}

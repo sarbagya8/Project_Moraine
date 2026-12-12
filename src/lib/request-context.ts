@@ -25,7 +25,13 @@ function getRequestId(request: Request) {
 
 function stringifyPayload(payload: Record<string, unknown>) {
   try {
-    return JSON.stringify(payload);
+    return JSON.stringify(payload, (key, value) =>
+      /^(trekkerId|deviceId|deviceName|sosEventId|hardwareEventId|providerMessageId|idempotencyKey|recipientLastFour|stack|message|details|hint|metaDetails)$/i.test(
+        key,
+      )
+        ? undefined
+        : value,
+    );
   } catch {
     return String(payload);
   }
@@ -67,11 +73,7 @@ function log(
   else console.info(line);
 }
 
-export function logInfo(
-  context: RequestContext,
-  event: string,
-  details?: Record<string, unknown>,
-) {
+export function logInfo(context: RequestContext, event: string, details?: Record<string, unknown>) {
   log("info", context, event, details);
 }
 
@@ -114,11 +116,7 @@ export function withRequestContext<TContext = StaticRouteContext>(
       logError(context, "request.unhandled_error", {
         ...serializeError(error),
       });
-      const response = failure(
-        "INTERNAL_ERROR",
-        "The request could not be completed.",
-        500,
-      );
+      const response = failure("INTERNAL_ERROR", "The request could not be completed.", 500);
       response.headers.set("x-request-id", context.requestId);
       return response;
     }

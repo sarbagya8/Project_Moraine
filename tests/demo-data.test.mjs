@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import {
-  buildDemoData,
-  DEMO_IDS,
-  DEMO_PAIRING_CODE,
-} from "../scripts/demo-data.mjs";
+import { buildDemoData, DEMO_IDS, demoPairingCode } from "../scripts/demo-data.mjs";
 
 const sessionSecret = "test-session-secret-that-is-longer-than-32-characters";
 const now = new Date("2026-07-30T12:00:00.000Z");
@@ -16,9 +12,11 @@ test("demo dataset uses stable IDs and realistic current telemetry", () => {
 
   assert.deepEqual(first, second);
   assert.equal(first.trekker.id, "TRK-DEMO-001");
-  assert.equal(first.trekker.name, "Sarbagya Acharya");
+  assert.equal(first.trekker.name, "Mira Sample");
   assert.equal(first.device.id, "ARGUS-ESP32-DEMO-01");
-  assert.notEqual(first.device.pairing_code_hash, DEMO_PAIRING_CODE);
+  assert.notEqual(first.device.pairing_code_hash, demoPairingCode(sessionSecret));
+  assert.notEqual(demoPairingCode(sessionSecret), demoPairingCode(sessionSecret + "other"));
+  assert.equal(first.trekker.mobile_number, null);
   assert.equal(first.readings.at(-1).heart_rate, 88);
   assert.equal(first.readings.at(-1).spo2, 97);
   assert.equal(first.locations.at(-1).altitude, 2950);
@@ -42,10 +40,7 @@ test("active SOS demo is explicit and remains simulated", () => {
 });
 
 test("seed command is idempotent and never invokes notification APIs", () => {
-  const script = readFileSync(
-    new URL("../scripts/seed-demo-data.mjs", import.meta.url),
-    "utf8",
-  );
+  const script = readFileSync(new URL("../scripts/seed-demo-data.mjs", import.meta.url), "utf8");
 
   assert.match(script, /\.upsert\(/);
   assert.match(script, /onConflict: "id"/);

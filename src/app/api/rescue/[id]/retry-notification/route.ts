@@ -1,5 +1,6 @@
 import { authorityAccessError } from "@/lib/api-auth";
 import { failure, success, validationFailure } from "@/lib/api-response";
+import { historical } from "@/lib/freshness";
 import { env } from "@/lib/env";
 import { withHardwareSchemaFallback } from "@/lib/database-schema";
 import {
@@ -9,10 +10,7 @@ import {
 } from "@/lib/notification";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { databaseError, zodDetails, zodMessage } from "@/lib/api-route-support";
-import {
-  logInfo,
-  withRequestContext,
-} from "@/lib/request-context";
+import { logInfo, withRequestContext } from "@/lib/request-context";
 import { getSupabaseServer } from "@/lib/supabase/server";
 import { uuidSchema } from "@/lib/validation/query-schema";
 import type { SeverityLabel } from "@/lib/sos-rules";
@@ -57,12 +55,7 @@ function value(number: unknown, suffix = "") {
 export const POST = withRequestContext<RouteContext>(
   "/api/rescue/[id]/retry-notification",
   async (request, routeContext, context) => {
-    const rateLimit = checkRateLimit(
-      request,
-      "retry-notification",
-      5,
-      60_000,
-    );
+    const rateLimit = checkRateLimit(request, "retry-notification", 5, 60_000);
     if (!rateLimit.allowed) {
       return failure(
         "RATE_LIMITED",
@@ -76,36 +69,38 @@ export const POST = withRequestContext<RouteContext>(
     const { id } = await routeContext.params;
     const parsedId = uuidSchema.safeParse(id);
     if (!parsedId.success) {
-      return validationFailure(
-        zodMessage(parsedId.error),
-        zodDetails(parsedId.error),
-      );
+      return validationFailure(zodMessage(parsedId.error), zodDetails(parsedId.error));
     }
 
     try {
       const db = getSupabaseServer();
       const eventResult = await withHardwareSchemaFallback<RetryEvent, LegacyRetryEvent>({
-        enriched: () => db
-          .from("sos_events")
-          .select(
-            "id, trekker_id, device_id, severity_score, severity_label, heart_rate, spo2, temperature, altitude, sensor_state, symptom, location_is_stale, location_accuracy, location_captured_at, map_url, rescue_url, created_at, sms_message",
-          )
-          .eq("id", parsedId.data)
-          .maybeSingle()
-          .returns<RetryEvent>(),
-        legacy: () => db
-          .from("sos_events")
-          .select(
-            "id, trekker_id, severity_score, severity_label, heart_rate, spo2, temperature, altitude, symptom, location_is_stale, location_accuracy, location_captured_at, map_url, rescue_url, created_at, sms_message",
-          )
-          .eq("id", parsedId.data)
-          .maybeSingle()
-          .returns<LegacyRetryEvent>(),
-        adaptLegacy: (event) => event ? {
-          ...event,
-          device_id: null,
-          sensor_state: null,
-        } : null,
+        enriched: () =>
+          db
+            .from("sos_events")
+            .select(
+              "id, trekker_id, device_id, severity_score, severity_label, heart_rate, spo2, temperature, altitude, sensor_state, symptom, location_is_stale, location_accuracy, location_captured_at, map_url, rescue_url, created_at, sms_message",
+            )
+            .eq("id", parsedId.data)
+            .maybeSingle()
+            .returns<RetryEvent>(),
+        legacy: () =>
+          db
+            .from("sos_events")
+            .select(
+              "id, trekker_id, severity_score, severity_label, heart_rate, spo2, temperature, altitude, symptom, location_is_stale, location_accuracy, location_captured_at, map_url, rescue_url, created_at, sms_message",
+            )
+            .eq("id", parsedId.data)
+            .maybeSingle()
+            .returns<LegacyRetryEvent>(),
+        adaptLegacy: (event) =>
+          event
+            ? {
+                ...event,
+                device_id: null,
+                sensor_state: null,
+              }
+            : null,
         context,
         operation: "load SOS notification retry",
         table: "sos_events",
@@ -139,17 +134,14 @@ export const POST = withRequestContext<RouteContext>(
 
       const { data: latestStatusAttempt, error: latestStatusError } = await db
         .from("sms_attempts")
-        .select("status, provider_reference")
+        .select("status")
         .eq("sos_event_id", event.id)
         .order("created_at", { ascending: false })
         .limit(1)
-        .maybeSingle<{ status: string; provider_reference: string | null }>();
+        .maybeSingle<{ status: string }>();
       if (latestStatusError) throw latestStatusError;
-      if (
-        !latestStatusAttempt ||
-        latestStatusAttempt.provider_reference ||
-        !["failed", "not_configured"].includes(latestStatusAttempt.status)
-      ) {
+      const previous = latestStatusAttempt?.status ?? "not_configured";
+      if (!["failed", "not_configured"].includes(previous)) {
         return failure(
           "NOTIFICATION_RETRY_NOT_AVAILABLE",
           "Only failed or unconfigured notification attempts can be retried.",
@@ -159,9 +151,7 @@ export const POST = withRequestContext<RouteContext>(
 
       const { data: trekker, error: trekkerError } = await db
         .from("trekkers")
-        .select(
-          "id, name, route_name",
-        )
+        .select("id, name, route_name")
         .eq("id", event.trekker_id)
         .maybeSingle<{
           id: string;
@@ -186,7 +176,8 @@ export const POST = withRequestContext<RouteContext>(
         .from("sos_events")
         .update({ sms_status: "queued" })
         .eq("id", event.id)
-        .eq("sms_status", latestStatusAttempt.status)
+        .eq("sms_status", previous)
+        .in("status", ["new", "active", "acknowledged", "in_progress"])
         .select("id")
         .maybeSingle<{ id: string }>();
       if (claimError) throw claimError;
@@ -213,7 +204,8 @@ export const POST = withRequestContext<RouteContext>(
         symptom: event.symptom || "none reported",
         sensorState: event.sensor_state || "unavailable",
         locationStatus: event.location_captured_at
-          ? event.location_is_stale
+          ? event.location_is_stale ||
+            historical(event.location_captured_at, env.locationStaleSeconds)
             ? `stale${event.location_accuracy == null ? "" : ` (accuracy ±${Math.round(Number(event.location_accuracy))} m)`}`
             : `fresh${event.location_accuracy == null ? "" : ` (accuracy ±${Math.round(Number(event.location_accuracy))} m)`}`
           : "unavailable",
@@ -223,71 +215,99 @@ export const POST = withRequestContext<RouteContext>(
       };
       // Create the retry audit row before calling Meta. A response is written
       // back to this exact row, preserving an unbroken provider audit trail.
-      const preparedDeliveries = await Promise.all(recipients.map(async (phoneNumber) => {
-        const { data, error } = await db.from("sms_attempts").insert({
-          sos_event_id: event.id,
-          phone_number: phoneNumber,
-          provider: "whatsapp",
-          status: "queued",
-          message: event.sms_message || "MORAINE SOS alert",
-          request_id: context.requestId,
-        }).select("id").single<{ id: string }>();
-        if (error) throw error;
-        logInfo(context, "sos.notification_attempt_created", {
-          sosEventId: event.id,
-          notificationAttemptId: data.id,
-          retry: true,
-        });
-        return { phoneNumber, attemptId: data.id };
-      }));
-      const deliveries = await Promise.all(preparedDeliveries.map(async ({ phoneNumber, attemptId }) => {
-        let result: NotificationResult;
-        try {
-          result = await sendWhatsAppSosAlert(phoneNumber, template, context);
-        } catch {
-          result = { success: false, status: "failed" as const, provider: "whatsapp" as const, error: "WhatsApp request failed." };
-        }
-        const occurredAt = new Date().toISOString();
-        const storedResult = {
-          provider: result.provider,
-          status: result.status,
-          provider_reference: result.providerMessageId ?? null,
-          provider_response: result.providerSummary ?? null,
-          error_message: result.error ?? null,
-        };
-        const lifecycleTimestamp = result.status === "sent"
-          ? { sent_at: occurredAt }
-          : result.status === "failed"
-            ? { failed_at: occurredAt }
-            : {};
-        let { error } = await db.from("sms_attempts").update({
-          ...storedResult,
-          ...lifecycleTimestamp,
-        }).eq("id", attemptId);
-        if (error?.code === "42703") {
-          ({ error } = await db.from("sms_attempts").update(storedResult).eq("id", attemptId));
-        }
-        if (error) throw error;
-        logInfo(context, "sos.notification_attempt_updated", {
-          sosEventId: event.id,
-          notificationAttemptId: attemptId,
-          status: result.status,
-          providerMessageIdStored: Boolean(result.providerMessageId),
-          retry: true,
-        });
-        return { phoneNumber, result };
-      }));
-      const notificationStatus = aggregateNotificationStatus(deliveries.map(({ result }) => result));
+      const preparedDeliveries = await Promise.all(
+        recipients.map(async (phoneNumber) => {
+          const { data, error } = await db
+            .from("sms_attempts")
+            .insert({
+              sos_event_id: event.id,
+              phone_number: phoneNumber,
+              provider: "whatsapp",
+              status: "queued",
+              message: event.sms_message || "MORAINE SOS alert",
+              request_id: context.requestId,
+            })
+            .select("id")
+            .single<{ id: string }>();
+          if (error) {
+            if (error.code && /^(23|42)/.test(error.code)) {
+              await db
+                .from("sos_events")
+                .update({ sms_status: previous })
+                .eq("id", event.id)
+                .eq("sms_status", "queued");
+            }
+            throw error;
+          }
+          logInfo(context, "sos.notification_attempt_created", {
+            sosEventId: event.id,
+            notificationAttemptId: data.id,
+            retry: true,
+          });
+          return { phoneNumber, attemptId: data.id };
+        }),
+      );
+      const deliveries = await Promise.all(
+        preparedDeliveries.map(async ({ phoneNumber, attemptId }) => {
+          let result: NotificationResult;
+          try {
+            result = await sendWhatsAppSosAlert(phoneNumber, template, context);
+          } catch {
+            result = {
+              success: false,
+              status: "failed" as const,
+              provider: "whatsapp" as const,
+              error: "WhatsApp request failed.",
+            };
+          }
+          const occurredAt = new Date().toISOString();
+          const storedResult = {
+            provider: result.provider,
+            status: result.status,
+            provider_reference: result.providerMessageId ?? null,
+            provider_response: result.providerSummary ?? null,
+            error_message: result.error ?? null,
+          };
+          const lifecycleTimestamp =
+            result.status === "sent"
+              ? { sent_at: occurredAt }
+              : result.status === "failed"
+                ? { failed_at: occurredAt }
+                : {};
+          let { error } = await db
+            .from("sms_attempts")
+            .update({
+              ...storedResult,
+              ...lifecycleTimestamp,
+            })
+            .eq("id", attemptId);
+          if (error?.code === "42703") {
+            ({ error } = await db.from("sms_attempts").update(storedResult).eq("id", attemptId));
+          }
+          if (error) throw error;
+          logInfo(context, "sos.notification_attempt_updated", {
+            sosEventId: event.id,
+            notificationAttemptId: attemptId,
+            status: result.status,
+            providerMessageIdStored: Boolean(result.providerMessageId),
+            retry: true,
+          });
+          return { phoneNumber, result };
+        }),
+      );
+      const notificationStatus = aggregateNotificationStatus(
+        deliveries.map(({ result }) => result),
+      );
 
       const firstAccepted = deliveries.find(({ result }) => result.success);
       const { error: statusError } = await db
         .from("sos_events")
         .update({
           sms_status: notificationStatus,
-          provider_reference:
-            firstAccepted?.result.providerMessageId ?? null,
+          provider_reference: firstAccepted?.result.providerMessageId ?? null,
         })
-        .eq("id", event.id);
+        .eq("id", event.id)
+        .eq("sms_status", "queued");
       if (statusError) throw statusError;
       logInfo(context, "sos.notification_status_updated", {
         sosEventId: event.id,

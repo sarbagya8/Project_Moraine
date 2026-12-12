@@ -8,7 +8,8 @@ type HealthData = {
   databaseStatus: "not_checked" | "not_configured" | "reachable" | "unavailable";
   deviceAuthConfigured: boolean;
   adminAuthConfigured: boolean;
-  notificationConfigured: boolean;
+  pushConfigured: boolean;
+  whatsappEnabled: boolean;
   providerStatus: string;
   webhookConfigured: boolean;
   demoMode: boolean;
@@ -58,9 +59,7 @@ export function SetupConsole() {
       }
       setHealth(json.data);
     } catch (error) {
-      setHealthError(
-        error instanceof Error ? error.message : "Health check failed.",
-      );
+      setHealthError(error instanceof Error ? error.message : "Health check failed.");
     } finally {
       setLoadingHealth(false);
     }
@@ -83,18 +82,12 @@ export function SetupConsole() {
       });
       const json = (await response.json()) as ApiEnvelope<WhatsAppTestResult>;
       if (!json.data) {
-        throw new Error(
-          json.error?.message || "The WhatsApp connection test failed.",
-        );
+        throw new Error(json.error?.message || "The WhatsApp connection test failed.");
       }
       setTestResult(json.data);
       await loadHealth();
     } catch (error) {
-      setTestError(
-        error instanceof Error
-          ? error.message
-          : "The WhatsApp connection test failed.",
-      );
+      setTestError(error instanceof Error ? error.message : "The WhatsApp connection test failed.");
     } finally {
       setTesting(false);
     }
@@ -104,13 +97,8 @@ export function SetupConsole() {
     ? [
         {
           label: "Supabase",
-          ready:
-            health.databaseConfigured &&
-            health.databaseStatus !== "unavailable",
-          detail:
-            health.databaseStatus === "reachable"
-              ? "Connected and reachable"
-              : "Not ready",
+          ready: health.databaseConfigured && health.databaseStatus !== "unavailable",
+          detail: health.databaseStatus === "reachable" ? "Connected and reachable" : "Not ready",
         },
         {
           label: "Device API key",
@@ -127,13 +115,13 @@ export function SetupConsole() {
             : "Configure server-side responder authentication",
         },
         {
-          label: health.demoMode ? "WhatsApp simulation" : "WhatsApp Cloud API",
-          ready: health.notificationConfigured,
+          label: "Web Push",
+          ready: health.pushConfigured,
           detail: health.demoMode
-            ? "Meta will not be contacted"
-            : health.providerStatus === "configured"
-              ? "Official Meta provider configured"
-              : "Meta credentials are incomplete",
+            ? "Demo mode simulates notifications"
+            : health.pushConfigured
+              ? "Responders can enable alerts in Settings"
+              : "Check responder access and the push migration",
         },
       ]
     : [];
@@ -143,9 +131,7 @@ export function SetupConsole() {
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-black tracking-[0.16em] text-teal-700">
-              LIVE READINESS
-            </p>
+            <p className="text-xs font-black tracking-[0.16em] text-teal-700">LIVE READINESS</p>
             <h2 className="mt-1 text-2xl font-black text-slate-950">
               Environment and provider status
             </h2>
@@ -166,10 +152,7 @@ export function SetupConsole() {
         ) : null}
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           {checks.map((check) => (
-            <article
-              key={check.label}
-              className={`rounded-2xl border p-4 ${tone(check.ready)}`}
-            >
+            <article key={check.label} className={`rounded-2xl border p-4 ${tone(check.ready)}`}>
               <h3 className="font-black">{check.label}</h3>
               <p className="mt-2 text-sm opacity-80">{check.detail}</p>
             </article>
@@ -177,57 +160,59 @@ export function SetupConsole() {
         </div>
         {health ? (
           <p className="mt-4 text-xs text-slate-500">
-            Provider: {health.providerStatus} · webhook{" "}
-            {health.webhookConfigured ? "configured" : "not configured"} ·
-            checked {new Date(health.timestamp).toLocaleString()}
+            WhatsApp {health.whatsappEnabled ? health.providerStatus : "off"} · checked{" "}
+            {new Date(health.timestamp).toLocaleString()}
           </p>
         ) : null}
       </section>
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <p className="text-xs font-black tracking-[0.16em] text-teal-700">
-          CONTROLLED SMOKE TEST
-        </p>
-        <h2 className="mt-1 text-2xl font-black text-slate-950">
-          Verify the WhatsApp connection
-        </h2>
-        <p className="mt-2 text-sm leading-6 text-slate-600">
-          The server sends Meta&apos;s hello_world template only to the fixed
-          WHATSAPP_RECIPIENT_NUMBER. The browser cannot choose a recipient.
-        </p>
-        <div className="mt-5 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => void testWhatsApp()}
-            disabled={testing}
-            className="rounded-xl bg-slate-950 px-5 py-3 font-black text-white disabled:opacity-50"
-          >
-            {testing ? "Testing..." : "Send fixed-recipient test"}
-          </button>
-          <Link href="/responder/login" className="text-link">
-            Responder sign-in is required
-          </Link>
-        </div>
-        {testError ? (
-          <p className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
-            {testError}
+      <Link href="/responder/settings" className="primary-button">
+        Open responder settings
+      </Link>
+      {health?.whatsappEnabled && (
+        <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <p className="text-xs font-black tracking-[0.16em] text-teal-700">
+            CONTROLLED SMOKE TEST
           </p>
-        ) : null}
-        {testResult ? (
-          <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm">
-            <p className="font-black">
-              {testResult.provider} · {testResult.status}
-            </p>
-            <p className="mt-2">Recipient: {testResult.recipient}</p>
-            <p className="mt-1">{testResult.note}</p>
-            {testResult.error ? (
-              <p className="mt-1 font-semibold text-red-800">
-                {testResult.error}
-              </p>
-            ) : null}
+          <h2 className="mt-1 text-2xl font-black text-slate-950">
+            Verify the WhatsApp connection
+          </h2>
+          <p className="mt-2 text-sm leading-6 text-slate-600">
+            The server sends Meta&apos;s hello_world template only to the fixed
+            WHATSAPP_RECIPIENT_NUMBER. The browser cannot choose a recipient.
+          </p>
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void testWhatsApp()}
+              disabled={testing}
+              className="rounded-xl bg-slate-950 px-5 py-3 font-black text-white disabled:opacity-50"
+            >
+              {testing ? "Testing..." : "Send fixed-recipient test"}
+            </button>
+            <Link href="/responder/login" className="text-link">
+              Responder sign-in is required
+            </Link>
           </div>
-        ) : null}
-      </section>
+          {testError ? (
+            <p className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+              {testError}
+            </p>
+          ) : null}
+          {testResult ? (
+            <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm">
+              <p className="font-black">
+                {testResult.provider} · {testResult.status}
+              </p>
+              <p className="mt-2">Recipient: {testResult.recipient}</p>
+              <p className="mt-1">{testResult.note}</p>
+              {testResult.error ? (
+                <p className="mt-1 font-semibold text-red-800">{testResult.error}</p>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+      )}
     </div>
   );
 }

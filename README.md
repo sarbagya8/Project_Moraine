@@ -1,193 +1,75 @@
 # MORAINE
 
-MORAINE is a trekker safety and emergency response platform. A MAX30102 sends optical samples to an ESP32 wearable, which publishes heart rate, SpO2, sensor state, and physical SOS events over Bluetooth Low Energy. The signed-in Trekker Portal adds phone GPS and forwards validated data to the Next.js backend. Supabase stores the shared safety record, and the SOS workflow can notify configured contacts through Meta's official WhatsApp Cloud API.
+Trekking safety prototype by Sarbagya, Ayush, Michael and Raunak.
 
-MORAINE supports rescue prioritization. It is not a medical device, does not diagnose illness, and does not guarantee connectivity or rescue.
+A wearable button and a web SOS start the same emergency workflow. A connected phone can add a GPS fix and the latest usable wearable readings. Authorized responders can see the age of each signal, review symptoms and record their actions. Responders can enable free browser alerts in **Settings** and test their own device. [Web Push](docs/NOTIFICATION_SETUP.md) keeps personal details inside the portal. WhatsApp is optional and off by default.
 
-## Stack
+**Carry an independent means of calling for help.** The wearable has no satellite or independent internet connection. Browser access, Bluetooth, GPS and networks can fail. An event ID confirms server receipt. Message acceptance, delivery and case acknowledgment do not establish that anyone has been dispatched. Sensor readings and priority indicators are experimental.
 
-- Next.js 16 App Router, TypeScript, React, and Tailwind CSS
-- Supabase PostgreSQL through a server-only service-role client
-- Zod request validation
-- Meta WhatsApp Cloud API through native server-side `fetch`
-- Arduino C++ for ESP32, SparkFun MAX3010x, and NimBLE
-- Node's built-in test runner
+## Explore
 
-## Frontend portals
+| Route | Use |
+| --- | --- |
+| `/` | Public introduction, actual prototype photograph, labeled concepts and an interactive demonstration that sends no requests to the SOS API |
+| `/map` | Search the Nepal Himalaya and explore hiking trails, 3D terrain and estimated elevations. This map only uses public data. |
+| `/user/login` | Registration, password recovery, email sign-in and legacy pairing |
+| `/user/dashboard` and `/user/profile` | SOS, assigned wearable, browser location, sensor history, symptoms and personal information |
+| `/responder/login` and `/responder/dashboard` | Staff sign-in, synchronized case queue, map, alerts and case review |
+| `/responder/map` and `/responder/health` | Field map and MORAINE Sentinel |
+| `/rescue/[id]` | Private Rescue Passport for the owner or an authorized responder |
+| `/status#…` | Revocable, one-hour link showing the incident time and status only |
+| `/setup` | Configuration help. The notification test can send a real message when enabled |
 
-- `/responder/login` opens the server-protected Responder Portal.
-- `/user/login` supports Supabase email accounts and preserves legacy pairing access for the existing hardware account.
-- Both portals use the same responsive design system and shared Leaflet map.
-- Protected Next.js APIs keep privileged keys out of browser code.
+On a computer, use the wheel over a map to zoom. On touch screens, swipe past an embedded map, pinch or use the zoom buttons, and open fullscreen to pan. The queue and coordinates remain usable when tiles fail.
 
-## Backend architecture
+## Location and terrain
 
-```text
-MAX30102 -> ESP32 -> BLE -> User browser + phone GPS
-  -> Next.js route handler
-  -> validation and source-specific authentication
-  -> Supabase telemetry or SOS workflow
-  -> emergency snapshot and severity score
-  -> WhatsApp attempt audit
-  -> rescue dashboard and Rescue Passport
-```
+**Share location** sends one fix. **Start tracking** asks the phone for GPS every 30 seconds while the Trekker Portal is visible. It pauses when hidden. Stopping or signing out ends further tracking. Existing fixes remain available to authorized responders. The SOS button works without starting tracking or waiting for GPS.
 
-Route handlers live in `src/app/api`. Business workflows live in `src/lib/sos-service.ts`; external Meta communication lives in `src/lib/whatsapp.ts`; protocol validation and webhook security live in `src/lib/whatsapp-protocol.ts`.
+Use **3D** for a Nepal position or public landmark. Drag to orbit, pinch or scroll to zoom and tap the surface to inspect an estimated height. Use the arrows to rotate or tilt, the compass to reset and **2D** to return. The view covers about 8 km across. The orange lines are mapped trails, cyan lines join recorded fixes up to five minutes apart and the yellow ring represents reported horizontal accuracy when available. A small ring may be hidden beneath the marker at low zoom.
 
-## Local setup
+3D pins project the reported coordinates onto the model. A pin can remain visible over an intervening ridge. Check the capture time, reported accuracy and surrounding terrain in 2D. These positions are estimates. WebGL, network coverage and terrain data may be unavailable. The public map never receives personal fixes.
 
-Requirements: Node.js 20 or newer, a Supabase project, and Arduino IDE for firmware work.
+## Local development
 
-```bash
-npm install
-Copy-Item .env.example .env.local
-npm run dev
-```
+Use Node 24 and npm. The browser and monitoring tools run TypeScript directly in Node.
 
-Open `http://localhost:3000`. Keep `DEMO_MODE=false` for physical-device and production runs. Enable it only for an explicit local simulated-notification test.
-
-## Database setup
-
-For a new Supabase project, run the numbered files in `supabase/migrations` in order:
-
-1. `001_initial_schema.sql`
-2. `002_production_hardening.sql`
-3. `003_idempotency_and_integrity.sql`
-4. `004_final_operations.sql`
-5. `005_whatsapp_notifications.sql`
-6. `006_sos_severity.sql`
-7. `007_portal_devices.sql`
-8. `008_optional_sensor_altitude.sql`
-9. `009_nullable_sensor_temperature.sql`
-10. `010_argus_hardware_integration.sql`
-11. `011_reconcile_interrupted_notification_attempts.sql`
-12. `012_single_active_sos_and_pending_attempts.sql`
-13. `013_hardware_contract_reconciliation.sql`
-14. `014_esp32_telemetry_payload.sql`
-15. `015_final_realtime_telemetry_contract.sql`
-16. `016_remote_health_access_extensions.sql`
-17. `017_user_accounts_and_device_ownership.sql`
-
-After the migrations, run `npm run seed:demo` for the explicit local/hackathon dataset. Use `npm run seed:demo:active-sos` only when an active simulated SOS is wanted. Run `npm run seed:demo:reset` to remove those stable records. On an existing project, back up first and apply only missing migrations. Do not edit migrations that have already been applied.
-
-Verify the hosted schema before starting the portals:
-
-```bash
-npm run db:check
-```
-
-The check prints only operation names and sanitized PostgREST errors. Existing
-projects missing hardware columns should apply the idempotent convergence file
-`supabase/migrations/015_final_realtime_telemetry_contract.sql` in the Supabase
-SQL Editor, then rerun `npm run db:check`. The runtime intentionally does not
-invent legacy sensor state or zero values when the final schema is absent.
-
-The read-only `npm run db:audit-demo` command classifies hosted records without
-printing secrets or exact GPS coordinates. Review
-`supabase/cleanup/preview_development_data.sql` before separately approving and
-running `supabase/cleanup/final_clean_operational_state.sql`. The cleanup preserves the
-current `TRK-DEMO-001` / `ARGUS-ESP32-DEMO-01` physical assignment.
-
-For a CLI-linked project, the exact schema workflow is:
-
-```bash
-npx supabase link --project-ref <YOUR_PROJECT_REF>
-npx supabase migration list
-npx supabase db push
-npm run db:check
-npm run db:types
-```
-
-Confirm the migration list before `db push`; this repository was not linked in
-the development workspace, so no hosted migration was applied automatically.
-
-The service-role key is used only by server code. RLS stays enabled, and direct `anon` and `authenticated` access to operational tables remains revoked.
-
-## Environment variables
-
-Copy `.env.example`. The main groups are:
-
-- Supabase: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
-- server authentication: `DEVICE_API_KEY`, `ADMIN_API_KEY`
-- portal authentication: `AUTHORITY_USERNAME`, `AUTHORITY_PASSWORD_HASH`, `SESSION_SECRET`, `SESSION_MAX_AGE_SECONDS`
-- URLs and safety: `NEXT_PUBLIC_APP_URL`, `DEMO_MODE`
-- WhatsApp: all `WHATSAPP_*` values plus `META_APP_SECRET`; `WHATSAPP_RECIPIENT_NUMBER` is the fixed prototype recipient for smoke tests and live SOS alerts
-- reliability: location/reading/device freshness, SOS cooldown, notification retry cooldown, timeout, and body-size values
-
-Never prefix a secret with `NEXT_PUBLIC_`. `WHATSAPP_RECIPIENT_NUMBER` is the only destination used by the smoke-test endpoint and live SOS alerts; the browser and database cannot override it.
-
-See `.env.example` and `WHATSAPP_SETUP.md`.
-
-## Main API routes
-
-- `POST /api/readings` — device key and idempotency key required
-- `POST /api/location` — device key required when `source` is `device`
-- `POST /api/symptoms` — validated symptom report
-- `POST /api/sos` — authentication depends on source
-- `GET /api/rescue` — administrative authentication required
-- `GET /api/rescue/:id` — Rescue Passport data
-- `PATCH /api/rescue/:id` — administrative authentication required
-- `POST /api/rescue/:id/retry-notification` — administrative authentication, rate limit, and cooldown
-- `POST /api/notifications/whatsapp/test` — administrative authentication and fixed recipient
-- `GET|POST /api/webhooks/whatsapp` — Meta verification and signed status events
-
-Portal APIs also include responder login, User signup/login/password recovery, `GET /api/authority/overview`, `GET /api/trekker/me`, and the responder-protected `/api/devices` routes.
-
-All JSON APIs use `{ "success": true, "data": ... }` or a safe error envelope. Responses include `x-request-id` and `Cache-Control: no-store`.
-
-## SOS behavior
-
-The SOS workflow:
-
-1. validates and authorizes the request;
-2. stores optional inline device reading/location data;
-3. loads the freshest telemetry and symptom;
-4. calls the atomic `create_sos_event_if_allowed` PostgreSQL function;
-5. returns an existing event without alerting again when duplicated;
-6. calculates a deterministic `severityScore` from 0 to 100;
-7. stores a complete emergency snapshot;
-8. sends structured WhatsApp templates to deduplicated trusted contacts;
-9. records each attempt in the legacy-compatible `sms_attempts` table;
-10. updates lifecycle states from verified Meta webhooks.
-
-The score supports rescue prioritization only and never blocks an SOS.
-
-## WhatsApp
-
-Only Meta's official Cloud API is active. Demo mode records simulated attempts and never contacts Meta. Initial API acceptance is stored as `accepted`; `sent`, `delivered`, `read`, and `failed` come from verified webhook events.
-
-The setup smoke test uses Meta's `hello_world` template only. SOS alerts use the approved template named by `WHATSAPP_TEMPLATE_NAME`.
-
-## ESP32
-
-The integrated uploaded firmware is in `esp32/TrekProof_ARGUS/TrekProof_ARGUS.ino`. It keeps the uploaded ESP32-C3 Super Mini wiring (SDA 8, SCL 9, active-low button 3), runs real MAXIM heart-rate/SpO₂ processing, and uses BLE GATT only. The trekker phone adds browser geolocation and forwards data through session-protected bridge routes. The firmware contains no Wi-Fi, GPS module, API URL, API key, or server secret.
-
-See `ARGUS_HARDWARE_INTEGRATION.md` for the final UUIDs, payloads, upload steps, device registration, and end-to-end hardware checklist.
+1. Run `npm ci`. Copy `.env.example` to `.env.local` only if a local configuration does not already exist.
+2. Configure a separate development Supabase project. Follow [Database migrations](docs/DATABASE_MIGRATIONS.md). Supply its public URL, anonymous key and server-only service role key.
+3. Set `NEXT_PUBLIC_APP_URL` to the exact application origin. Set a unique random `SESSION_SECRET` of at least 32 characters. Generate the responder hash with `npm run auth:hash-password` and set `AUTHORITY_USERNAME` and `AUTHORITY_PASSWORD_HASH`. Keep device and admin keys distinct.
+4. For a local drill use `DEMO_MODE=true` and keep `ALLOW_BILLABLE_MESSAGES=false` and `WHATSAPP_NOTIFICATIONS_ENABLED=false`. Demo mode still permits database writes. Use synthetic profiles and the isolated tests below for demonstrations.
+5. Run `npm run dev` and open [localhost](http://localhost:3000). A phone needs a secure context and a browser with Web Bluetooth support for pairing. Configure the Supabase email redirect allowlist for the origin and `/user/reset-password`.
 
 ## Verification
 
-```bash
+```sh
 npm run typecheck
 npm run lint
 npm test
 npm run build
-npm run db:check
+npm run verify
 ```
 
-`npm run verify` runs the same checks in sequence.
+`verify` runs the four previous commands in order. The test suite includes an isolated PostgreSQL-compatible migration run, lifecycle conflicts, provider mocks and monitoring failures.
 
-Use `npm run seed:demo` only for a local or non-production demonstration.
+```sh
+npx playwright install chromium
+npm run build:qa
+npm run test:browser
+```
 
-## Limitations
+Browser tests use a separate production build in `.next-review` and loopback ports 3158 and 3167. The local fixture substitutes for Supabase Auth and PostgREST. No database credentials or Meta access are needed. `CHECK_TILES=true` permits public map tiles and Terrain Tiles for synthetic test positions. `RECORD=true` adds a short walkthrough. The local `docs/review` folder is excluded from Git.
 
-- Responder creation remains a controlled environment/admin operation; public signup creates User accounts only.
-- In-memory rate limiting is per application instance.
-- Rescue Passport URLs depend on unguessable UUIDs rather than user login.
-- Web Bluetooth requires a supported Chromium browser, HTTPS or localhost, and an active phone connection.
-- Phone GPS and internet availability still depend on terrain, permission, battery, and network coverage.
-- MAX30102 accuracy depends on sensor placement, motion, signal quality, and physical validation; readings are not a medical diagnosis.
-- Public map tiles and third-party provider availability can fail.
-- Meta credentials, recipient approval, template approval, and public webhook configuration remain manual.
+`npm run db:check` runs 34 schema probes including the case, status link and monitoring tables. Use [the migration guide](docs/DATABASE_MIGRATIONS.md) for data and permission checks. `npm run db:audit-demo` reports counts by default. These commands use the configured database. The legacy route smoke test uses locally signed sessions. It does not exercise password sign-in. The seed and reset utilities change data and are outside normal verification.
 
-Use `DEPLOYMENT_CHECKLIST.md` for the deployment and field-test checklist.
--By Sarbagya
+## Implementation
+
+- Next.js App Router, React, TypeScript, Zod, Supabase Auth and PostgreSQL. Data access runs through server handlers. Signed, HTTP-only application sessions distinguish staff and trekker roles.
+- ESP32-C3 notifications are reassembled in `src/lib/trekker-ble.ts`. The backend checks the active device assignment against the session. GPS and sensor values are optional.
+- `src/lib/sos-service.ts` calls the database duplicate guard, records a snapshot and persists a notification attempt before a provider request. Receipt callbacks and responder changes have independent histories.
+- Leaflet and Supercluster load with the maps. Three.js loads when a user opens 3D. The [Nepal data guide](docs/THIRD_PARTY_NOTICES.md#geographic-data) covers attribution, coverage and rebuilding the public layers. Recharts loads near the reading history. The public journey uses local component state. Fonts and photographs are hosted with the application.
+- Compatibility names include `argus_session`, `argus-ble-bridge-v3`, firmware identifiers, the default Meta template and existing API paths. Changing those independently would invalidate sessions, queued packets or hardware integrations.
+
+## Guides
+
+[Deployment](docs/DEPLOYMENT_CHECKLIST.md) · [Database](docs/DATABASE_MIGRATIONS.md) · [Hardware and phone tests](docs/HARDWARE_TESTING.md) · [BLE contract](docs/HARDWARE_INTEGRATION.md) · [Notifications](docs/NOTIFICATION_SETUP.md) · [Sentinel](docs/MONITORING_SETUP.md) · [Design and verification](docs/DESIGN_REVIEW.md) · [Credits and licenses](docs/THIRD_PARTY_NOTICES.md)

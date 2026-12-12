@@ -1,4 +1,6 @@
 import "server-only";
+import { after } from "next/server";
+import { notifyResponders } from "./responder-push";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { env } from "./env";
 import {
@@ -9,16 +11,11 @@ import {
 } from "./database-schema";
 import type { NotificationResult } from "./notification";
 import { aggregateNotificationStatus } from "./notification";
-import { ageSeconds } from "./map-links";
+import { historical } from "./freshness";
 import { visibleCaseStatus } from "./portal-api";
 import type { RequestContext } from "./request-context";
 import { logInfo, logWarning } from "./request-context";
-import {
-  buildSosMessage,
-  calculateSeverity,
-  locationStatus,
-  rescueUrl,
-} from "./sos-rules";
+import { buildSosMessage, calculateSeverity, locationStatus, rescueUrl } from "./sos-rules";
 import type { sosSchema } from "./validation/sos-schema";
 import {
   configuredWhatsAppRecipient,
@@ -70,6 +67,7 @@ async function nonAtomicDevelopmentFallback(
     .from("sos_events")
     .select("id")
     .eq("request_id", input.requestId)
+    .eq("trekker_id", input.trekkerId)
     .maybeSingle<{ id: string }>();
   if (requestError) throw requestError;
   if (byRequest) return { eventId: byRequest.id, duplicate: true };
@@ -79,6 +77,7 @@ async function nonAtomicDevelopmentFallback(
     .select("id")
     .eq("trekker_id", input.trekkerId)
     .in("status", ["active", "new", "acknowledged", "in_progress"])
+    .gt("created_at", new Date(Date.now() - input.cooldownSeconds * 1000).toISOString())
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle<{ id: string }>();
@@ -136,11 +135,7 @@ export async function createSosEventIfAllowed(
   return nonAtomicDevelopmentFallback(db, input);
 }
 
-async function storeInlineTelemetry(
-  db: SupabaseClient,
-  input: SosInput,
-  requestId: string,
-) {
+async function storeInlineTelemetry(db: SupabaseClient, input: SosInput, requestId: string) {
   if (input.reading) {
     const { error } = await insertSensorReadingCompatible(db, {
       trekker_id: input.trekkerId,
@@ -261,12 +256,14 @@ async function finalizeNotificationAttempt(
       ...storedResult,
       ...lifecycleTimestamp,
     })
-    .eq("id", attemptId);
+    .eq("id", attemptId)
+    .in("status", ["pending", "queued"]);
   if (error?.code === "42703") {
     ({ error } = await db
       .from("sms_attempts")
       .update(storedResult)
-      .eq("id", attemptId));
+      .eq("id", attemptId)
+      .in("status", ["pending", "queued"]));
   }
   if (error) throw error;
   logInfo(context, "sos.notification_attempt_updated", {
@@ -285,9 +282,7 @@ export async function processSos(
 ) {
   const { data: trekker, error: trekkerError } = await db
     .from("trekkers")
-    .select(
-      "id, name, route_name, is_active",
-    )
+    .select("id, name, route_name, is_active")
     .eq("id", input.trekkerId)
     .eq("is_active", true)
     .maybeSingle<{
@@ -298,68 +293,73 @@ export async function processSos(
     }>();
   if (trekkerError) throw trekkerError;
   if (!trekker) {
-    throw new SosWorkflowError(
-      "UNKNOWN_TREKKER",
-      "The user was not found.",
-      404,
-    );
+    throw new SosWorkflowError("UNKNOWN_TREKKER", "The user was not found.", 404);
   }
 
-  await storeInlineTelemetry(db, input, requestId);
+  await storeInlineTelemetry(db, input, requestId).catch(() =>
+    logWarning(context, "sos.optional_telemetry_unavailable"),
+  );
 
   let locationQuery = db
-      .from("locations")
-      .select("latitude, longitude, accuracy_meters, altitude, captured_at")
-      .eq("trekker_id", trekker.id);
+    .from("locations")
+    .select("latitude, longitude, accuracy_meters, altitude, captured_at")
+    .eq("trekker_id", trekker.id);
   if (input.source === "web_button") {
     locationQuery = locationQuery.eq("source", "browser");
   }
 
   const [locationResult, readingResult, sensorStateResult, symptomResult] = await Promise.all([
-    locationQuery
-      .order("captured_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+    locationQuery.order("captured_at", { ascending: false }).limit(1).maybeSingle(),
     withHardwareSchemaFallback<LatestValidReading, LegacyLatestValidReading>({
-      enriched: () => db
-        .from("sensor_readings")
-        .select("heart_rate, spo2, altitude, temperature, sensor_state, captured_at")
-        .eq("trekker_id", trekker.id)
-        .eq("sensor_state", "valid")
-        .order("captured_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      legacy: () => db
-        .from("sensor_readings")
-        .select("heart_rate, spo2, altitude, temperature, captured_at")
-        .eq("trekker_id", trekker.id)
-        .order("captured_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      adaptLegacy: (row) => row ? { ...row, sensor_state: null } : null,
+      enriched: () =>
+        db
+          .from("sensor_readings")
+          .select("heart_rate, spo2, altitude, temperature, sensor_state, captured_at")
+          .eq("trekker_id", trekker.id)
+          .eq("sensor_state", "valid")
+          .order("captured_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      legacy: () =>
+        db
+          .from("sensor_readings")
+          .select("heart_rate, spo2, altitude, temperature, captured_at")
+          .eq("trekker_id", trekker.id)
+          .order("captured_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      adaptLegacy: (row) => (row ? { ...row, sensor_state: null } : null),
       context,
       operation: "load latest valid SOS reading",
       table: "sensor_readings",
+    }).catch(() => {
+      logWarning(context, "sos.optional_reading_unavailable");
+      return { data: null };
     }),
     withHardwareSchemaFallback<LatestSensorState, LegacyLatestSensorState>({
-      enriched: () => db
-        .from("sensor_readings")
-        .select("sensor_state, captured_at")
-        .eq("trekker_id", trekker.id)
-        .order("captured_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      legacy: () => db
-        .from("sensor_readings")
-        .select("captured_at")
-        .eq("trekker_id", trekker.id)
-        .order("captured_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      adaptLegacy: (row) => row ? { ...row, sensor_state: null } : null,
+      enriched: () =>
+        db
+          .from("sensor_readings")
+          .select("sensor_state, captured_at")
+          .eq("trekker_id", trekker.id)
+          .order("captured_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      legacy: () =>
+        db
+          .from("sensor_readings")
+          .select("captured_at")
+          .eq("trekker_id", trekker.id)
+          .order("captured_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      adaptLegacy: (row) => (row ? { ...row, sensor_state: null } : null),
       context,
       operation: "load latest SOS sensor state",
       table: "sensor_readings",
+    }).catch(() => {
+      logWarning(context, "sos.optional_reading_unavailable");
+      return { data: null };
     }),
     db
       .from("symptom_reports")
@@ -369,10 +369,8 @@ export async function processSos(
       .limit(1)
       .maybeSingle(),
   ]);
-  const latestError =
-    locationResult.error ||
-    symptomResult.error;
-  if (latestError) throw latestError;
+  const latestError = locationResult.error || symptomResult.error;
+  if (latestError) logWarning(context, "sos.optional_context_unavailable");
 
   const atomic = await createSosEventIfAllowed(
     db,
@@ -399,6 +397,7 @@ export async function processSos(
         "id, status, sms_status, severity_score, severity_label, rescue_url, map_url, location_is_stale, reading_is_stale, created_at",
       )
       .eq("id", atomic.eventId)
+      .eq("trekker_id", trekker.id)
       .single();
     if (error) throw error;
     logInfo(context, "sos.active_reused", {
@@ -420,8 +419,7 @@ export async function processSos(
       },
       duplicate: true,
       notificationAttempts: [],
-      message:
-        "An open emergency case already exists; duplicate alerts were not sent.",
+      message: "This request matches an existing case. No duplicate alerts were sent.",
     };
   }
 
@@ -430,11 +428,9 @@ export async function processSos(
   const latestSensorState = sensorStateResult.data?.sensor_state ?? null;
   const symptomReport = symptomResult.data;
   const locationIsStale = location
-    ? ageSeconds(location.captured_at) > env.locationStaleSeconds
+    ? historical(location.captured_at, env.locationStaleSeconds)
     : true;
-  const readingIsStale = reading
-    ? ageSeconds(reading.captured_at) > env.readingStaleSeconds
-    : true;
+  const readingIsStale = reading ? historical(reading.captured_at, env.readingStaleSeconds) : true;
   const severity = calculateSeverity({
     source: input.source,
     symptomSeverity: symptomReport?.severity ?? null,
@@ -444,8 +440,7 @@ export async function processSos(
     readingIsStale,
     heartRate: reading?.heart_rate == null ? null : Number(reading.heart_rate),
     spo2: reading?.spo2 == null ? null : Number(reading.spo2),
-    temperature:
-      reading?.temperature == null ? null : Number(reading.temperature),
+    temperature: reading?.temperature == null ? null : Number(reading.temperature),
   });
   const mapUrl = buildSosMapUrl(
     location?.latitude == null ? null : Number(location.latitude),
@@ -457,9 +452,10 @@ export async function processSos(
     locationIsStale,
     location?.captured_at,
   );
-  const locationAccuracy = location?.accuracy_meters == null
-    ? ""
-    : ` (accuracy ±${Math.round(Number(location.accuracy_meters))} m)`;
+  const locationAccuracy =
+    location?.accuracy_meters == null
+      ? ""
+      : ` (accuracy ±${Math.round(Number(location.accuracy_meters))} m)`;
   const symptom = input.symptom ?? symptomReport?.symptom ?? "none reported";
 
   const { data: event, error: eventLookupError } = await db
@@ -480,10 +476,7 @@ export async function processSos(
     heartRate: displayNumber(reading?.heart_rate, " bpm"),
     spo2: displayNumber(reading?.spo2, "%"),
     temperature: displayNumber(reading?.temperature, " C"),
-    altitude: displayNumber(
-      reading?.altitude ?? location?.altitude,
-      " m",
-    ),
+    altitude: displayNumber(reading?.altitude ?? location?.altitude, " m"),
     symptom,
     sensorState: latestSensorState || "unavailable",
     locationStatus: `${eventLocationStatus}${locationAccuracy}`,
@@ -497,55 +490,59 @@ export async function processSos(
   const recipients = configuredRecipient ? [configuredRecipient] : [];
 
   const snapshot = {
-      latitude: location?.latitude ?? null,
-      longitude: location?.longitude ?? null,
-      location_accuracy: location?.accuracy_meters ?? null,
-      location_captured_at: location?.captured_at ?? null,
-      location_is_stale: locationIsStale,
-      heart_rate: reading?.heart_rate ?? null,
-      spo2: reading?.spo2 ?? null,
-      altitude: reading?.altitude ?? location?.altitude ?? null,
-      temperature: reading?.temperature ?? null,
-      reading_captured_at: reading?.captured_at ?? null,
-      reading_is_stale: readingIsStale,
-      symptom,
-      symptom_severity: symptomReport?.severity ?? null,
-      symptom_notes: symptomReport?.notes ?? null,
-      severity_score: severity.severityScore,
-      severity_label: severity.severityLabel,
-      severity_data_status: severity.dataStatus,
-      rescue_url: eventRescueUrl,
-      map_url: mapUrl,
-      sms_message: message,
-      sms_status: recipients.length ? "pending" : "not_configured",
+    latitude: location?.latitude ?? null,
+    longitude: location?.longitude ?? null,
+    location_accuracy: location?.accuracy_meters ?? null,
+    location_captured_at: location?.captured_at ?? null,
+    location_is_stale: locationIsStale,
+    heart_rate: reading?.heart_rate ?? null,
+    spo2: reading?.spo2 ?? null,
+    altitude: reading?.altitude ?? location?.altitude ?? null,
+    temperature: reading?.temperature ?? null,
+    reading_captured_at: reading?.captured_at ?? null,
+    reading_is_stale: readingIsStale,
+    symptom,
+    symptom_severity: symptomReport?.severity ?? null,
+    symptom_notes: symptomReport?.notes ?? null,
+    severity_score: severity.severityScore,
+    severity_label: severity.severityLabel,
+    severity_data_status: severity.dataStatus,
+    rescue_url: eventRescueUrl,
+    map_url: mapUrl,
+    sms_message: message,
+    sms_status: recipients.length ? "pending" : "not_configured",
   };
   await updateWithHardwareSchemaFallback({
-    enriched: () => db
-      .from("sos_events")
-      .update({
-        ...snapshot,
-        sensor_state: latestSensorState,
-        device_id: input.deviceId ?? null,
-        hardware_event_id:
-          input.source === "physical_button" ? requestId : null,
-        fall_detected: input.reading?.fallDetected ?? null,
-        fall_type: input.reading?.fallType ?? null,
-        pressure: input.reading?.pressure ?? null,
-        notification_started_at: recipients.length ? new Date().toISOString() : null,
-      })
-      .eq("id", atomic.eventId),
-    legacy: () => db
-      .from("sos_events")
-      .update(snapshot)
-      .eq("id", atomic.eventId),
+    enriched: () =>
+      db
+        .from("sos_events")
+        .update({
+          ...snapshot,
+          sensor_state: latestSensorState,
+          device_id: input.deviceId ?? null,
+          hardware_event_id: input.source === "physical_button" ? requestId : null,
+          fall_detected: input.reading?.fallDetected ?? null,
+          fall_type: input.reading?.fallType ?? null,
+          pressure: input.reading?.pressure ?? null,
+          notification_started_at: recipients.length ? new Date().toISOString() : null,
+        })
+        .eq("id", atomic.eventId),
+    legacy: () => db.from("sos_events").update(snapshot).eq("id", atomic.eventId),
     context,
     operation: "store SOS snapshot",
     table: "sos_events",
   });
 
-  // Persist the audit row before contacting Meta. This prevents a successful
-  // provider call from being invisible if the request is interrupted later.
-  // It also makes the initial idempotency key the database duplicate guard.
+  if (!env.demoMode && input.source !== "demo") {
+    after(async () => {
+      try {
+        await notifyResponders(db, atomic.eventId);
+      } catch {
+        logWarning(context, "sos.push_unavailable");
+      }
+    });
+  }
+
   const preparedDeliveries = await Promise.all(
     recipients.map(async (phoneNumber) => {
       const attemptId = await createPendingNotificationAttempt(db, {
@@ -567,9 +564,6 @@ export async function processSos(
       try {
         result = await sendWhatsAppSosAlert(phoneNumber, templateValues, context);
       } catch {
-        // The sender normally converts transport exceptions to `failed`; this
-        // guard keeps the already-created audit row from remaining queued if a
-        // future sender implementation unexpectedly throws.
         result = {
           success: false,
           status: "failed",
@@ -584,37 +578,21 @@ export async function processSos(
           sosEventId: atomic.eventId,
           notificationAttemptId: attemptId,
           databaseCode:
-            error && typeof error === "object" && "code" in error
-              ? String(error.code)
-              : "unknown",
+            error && typeof error === "object" && "code" in error ? String(error.code) : "unknown",
         });
-        const failedResult: NotificationResult = {
-          success: false,
-          status: "failed",
-          provider: "whatsapp",
-          providerMessageId: result.providerMessageId,
-          providerSummary: result.providerMessageId
-            ? { metaAccepted: true, persistenceFailure: true }
-            : { persistenceFailure: true },
-          error: "The WhatsApp result could not be recorded safely.",
-        };
-        await finalizeNotificationAttempt(db, attemptId, failedResult, context);
-        result = failedResult;
+        await finalizeNotificationAttempt(db, attemptId, result, context);
       }
       return { phoneNumber, result };
     }),
   );
-  let notificationStatus = aggregateNotificationStatus(
-    deliveries.map(({ result }) => result),
-  );
+  const notificationStatus = aggregateNotificationStatus(deliveries.map(({ result }) => result));
 
   const firstAccepted = deliveries.find(({ result }) => result.success);
-  let { error: statusError } = await db
+  const { error: statusError } = await db
     .from("sos_events")
     .update({
       sms_status: notificationStatus,
-      provider_reference:
-        firstAccepted?.result.providerMessageId ?? null,
+      provider_reference: firstAccepted?.result.providerMessageId ?? null,
       provider_response: deliveries.map(({ result }) => ({
         provider: result.provider,
         status: result.status,
@@ -623,26 +601,9 @@ export async function processSos(
         error: result.error ?? null,
       })),
     })
-    .eq("id", atomic.eventId);
-  if (statusError) {
-    logWarning(context, "sos.notification_status_update_failed", {
-      sosEventId: atomic.eventId,
-      intendedStatus: notificationStatus,
-      databaseCode: statusError.code,
-    });
-    ({ error: statusError } = await db
-      .from("sos_events")
-      .update({
-        sms_status: "failed",
-        provider_reference: null,
-        provider_response: {
-          error: "The WhatsApp result could not be recorded safely.",
-        },
-      })
-      .eq("id", atomic.eventId));
-    if (statusError) throw statusError;
-    notificationStatus = "failed";
-  }
+    .eq("id", atomic.eventId)
+    .eq("sms_status", "pending");
+  if (statusError) throw statusError;
   logInfo(context, "sos.notification_status_updated", {
     sosEventId: atomic.eventId,
     notificationStatus,

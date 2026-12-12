@@ -24,6 +24,10 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  distDir: process.env.MORAINE_QA === "1" ? ".next-review" : ".next",
+  devIndicators: false,
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   poweredByHeader: false,
   async redirects() {
     return [
@@ -33,7 +37,11 @@ const nextConfig: NextConfig = {
       { source: "/trekker/:path*", destination: "/user/dashboard", permanent: false },
       { source: "/authority/login", destination: "/responder/login", permanent: false },
       { source: "/authority/dashboard", destination: "/responder/dashboard", permanent: false },
-      { source: "/authority/emergencies/:id", destination: "/responder/cases/:id", permanent: false },
+      {
+        source: "/authority/emergencies/:id",
+        destination: "/responder/cases/:id",
+        permanent: false,
+      },
       { source: "/authority/emergencies", destination: "/responder/cases", permanent: false },
       { source: "/authority/trekkers/:id", destination: "/responder/users/:id", permanent: false },
       { source: "/authority/trekkers", destination: "/responder/users", permanent: false },

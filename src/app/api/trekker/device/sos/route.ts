@@ -6,7 +6,7 @@ import { env } from "@/lib/env";
 import { updateWithHardwareSchemaFallback } from "@/lib/database-schema";
 import { suppliedIdempotencyKey } from "@/lib/idempotency";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { logInfo, withRequestContext } from "@/lib/request-context";
+import { logWarning, logInfo, withRequestContext } from "@/lib/request-context";
 import { processSos, SosWorkflowError } from "@/lib/sos-service";
 import { getSupabaseServer } from "@/lib/supabase/server";
 import {
@@ -28,12 +28,25 @@ export const POST = withRequestContext(
     if (authError) return authError;
     const parsed = await readJson(request);
     if (parsed.error) return parsed.error;
-    const input = bridgeSosSchema.safeParse(parsed.data);
+    let input = bridgeSosSchema.safeParse(parsed.data);
+    if (!input.success && parsed.data && typeof parsed.data === "object") {
+      const core = { ...parsed.data } as Record<string, unknown>;
+      for (const field of ["reading", "location"]) {
+        if (!input.success && input.error.issues.some((i) => i.path[0] === field)) {
+          delete core[field];
+          input = bridgeSosSchema.safeParse(core);
+        }
+      }
+    }
     if (!input.success) {
       return validationFailure(zodMessage(input.error), zodDetails(input.error));
     }
     if (suppliedIdempotencyKey(request) !== input.data.eventId) {
-      return failure("INVALID_EVENT_ID", "The SOS event ID must be used as the idempotency key.", 400);
+      return failure(
+        "INVALID_EVENT_ID",
+        "The SOS event ID must be used as the idempotency key.",
+        400,
+      );
     }
 
     try {
@@ -43,12 +56,13 @@ export const POST = withRequestContext(
         return failure("UNAUTHORIZED_DEVICE", "This device is not assigned to your account.", 403);
       }
       if (input.data.trekkerId && input.data.trekkerId !== owner.trekkerId) {
-        return failure("DEVICE_IDENTITY_MISMATCH", "The wristband identity does not match its server assignment.", 403);
+        return failure(
+          "DEVICE_IDENTITY_MISMATCH",
+          "The wristband identity does not match its server assignment.",
+          403,
+        );
       }
-      if (
-        input.data.reading &&
-        input.data.reading.deviceId !== owner.deviceId
-      ) {
+      if (input.data.reading && input.data.reading.deviceId !== owner.deviceId) {
         return failure(
           "DEVICE_READING_MISMATCH",
           "The SOS reading does not belong to the verified wristband.",
@@ -70,7 +84,7 @@ export const POST = withRequestContext(
             deviceId: owner.deviceId,
           },
           `${input.data.eventId.slice(0, 84)}:phone-location`,
-        );
+        ).catch(() => logWarning(context, "ble.sos_location_unavailable"));
       }
       const result = await processSos(
         db,
@@ -84,18 +98,22 @@ export const POST = withRequestContext(
         context,
       );
       const metadata = await updateWithHardwareSchemaFallback({
-        enriched: () => db
-          .from("sos_events")
-          .update({
-            device_id: owner.deviceId,
-            hardware_event_id: input.data.eventId,
-            device_pressed_at_ms: input.data.devicePressedAtMs ?? null,
-          })
-          .eq("id", result.event.id)
-          .eq("hardware_event_id", input.data.eventId),
+        enriched: () =>
+          db
+            .from("sos_events")
+            .update({
+              device_id: owner.deviceId,
+              hardware_event_id: input.data.eventId,
+              device_pressed_at_ms: input.data.devicePressedAtMs ?? null,
+            })
+            .eq("id", result.event.id)
+            .eq("hardware_event_id", input.data.eventId),
         context,
         operation: "store physical SOS metadata",
         table: "sos_events",
+      }).catch(() => {
+        logWarning(context, "sos.metadata_unavailable");
+        return { hardwareSchemaReady: false };
       });
       logInfo(context, "ble.sos_persisted", {
         deviceId: owner.deviceId,

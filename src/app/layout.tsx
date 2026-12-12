@@ -1,10 +1,12 @@
 import type { Metadata, Viewport } from "next";
+import "@fontsource-variable/manrope/index.css";
+import "@fontsource/ibm-plex-mono/latin-500.css";
 import "./globals.css";
+import "./field.css";
+import "./operations.css";
 
 export const metadata: Metadata = {
-  metadataBase: new URL(
-    process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
-  ),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"),
   title: {
     default: "MORAINE | Trekker Safety & Emergency Response",
     template: "%s | MORAINE",
@@ -21,7 +23,7 @@ export const metadata: Metadata = {
     siteName: "MORAINE",
     images: [
       {
-        url: "/og.png",
+        url: "/moraine.jpg",
         width: 1200,
         height: 630,
         alt: "MORAINE trekker safety and emergency response platform",
@@ -33,24 +35,22 @@ export const metadata: Metadata = {
     title: "MORAINE | Trekker Safety & Emergency Response",
     description:
       "A trekker safety platform connecting expedition signals, SOS, location, and responders.",
-    images: ["/og.png"],
+    images: ["/moraine.jpg"],
   },
-  icons: { icon: "/favicon.ico" },
+  icons: { icon: "/mark.svg", apple: "/icon-192.png" },
   robots: { index: true, follow: true },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#1a3b2b",
+  themeColor: "#0c2624",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body>
-        {children}
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import {
   buildDemoData,
   DEMO_IDS,
-  DEMO_PAIRING_CODE,
+  demoPairingCode,
 } from "./demo-data.mjs";
 
 async function loadEnvironmentFile(path) {
@@ -181,7 +181,7 @@ async function seedDemoData() {
   console.info("MORAINE demo data is ready.");
   console.info(`Trekker ID: ${DEMO_IDS.trekker}`);
   console.info(`Device ID: ${DEMO_IDS.device}`);
-  console.info(`Pairing code: ${DEMO_PAIRING_CODE}`);
+  console.info(`Pairing code: ${demoPairingCode(sessionSecret)}`);
   console.info(
     activeSos
       ? "An active simulated SOS was included."

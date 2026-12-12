@@ -1,0 +1,239 @@
+.relief {
+  position: absolute;
+  inset: 0;
+  z-index: 1030;
+  overflow: hidden;
+  background: linear-gradient(#b9d3df, #eef2e7 50%, #a7bfb6);
+  color: #102e27;
+  user-select: none;
+  isolation: isolate;
+}
+.relief-canvas,
+.relief-markers {
+  position: absolute;
+  inset: 0;
+}
+.relief canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+.relief canvas:active {
+  cursor: grabbing;
+}
+.relief-markers {
+  pointer-events: none;
+  overflow: hidden;
+}
+.relief-pin {
+  --marker: #15685e;
+  position: absolute;
+  pointer-events: auto;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--marker);
+  box-shadow:
+    0 0 0 1px #09251e88,
+    0 2px 5px #0005;
+}
+.relief-pin[hidden] {
+  display: none;
+}
+.relief-pin.active {
+  --marker: #bb2328;
+}
+.relief-pin.stale {
+  --marker: #925112;
+}
+.relief-pin.acknowledged {
+  --marker: #1551a2;
+}
+.relief-pin.primary {
+  z-index: 3;
+  box-shadow:
+    0 0 0 5px #fff6,
+    0 0 0 6px #13392d80;
+}
+.relief-pin.primary:before {
+  content: "";
+  position: absolute;
+  bottom: 14px;
+  left: 5px;
+  width: 2px;
+  height: 26px;
+  background: white;
+  box-shadow: 0 0 3px #17281b;
+}
+.relief-pin span,
+.camera-controls,
+.relief-compass,
+.relief-details,
+.relief-hint,
+.relief-status {
+  background: #fffe;
+  box-shadow: 0 2px 12px #132a2633;
+  border-radius: 10px;
+}
+.relief-pin span {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 12px;
+  font-weight: 800;
+  max-width: 125px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  padding: 5px 9px;
+}
+.relief-pin.primary span {
+  background: var(--marker);
+  color: white;
+  max-width: min(48cqw, 220px);
+  font-size: 14px;
+  bottom: 38px;
+  padding: 7px 12px;
+  border: 1px solid white;
+}
+.relief-status {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: 6px;
+  width: max-content;
+  max-width: 88%;
+  padding: 16px;
+  text-align: center;
+  font-size: 0.88rem;
+}
+.relief-status button {
+  font-weight: 800;
+  padding: 12px;
+  text-decoration: underline;
+}
+.camera-controls,
+.relief-compass,
+.relief-details,
+.relief-hint {
+  position: absolute;
+  left: 10px;
+}
+.relief-compass {
+  width: 44px;
+  top: 10px;
+  display: grid;
+  place-items: center;
+  padding: 3px;
+  font-size: 11px;
+  height: 44px;
+}
+.camera-controls {
+  top: 66px;
+  display: grid;
+  grid-template-columns: 44px;
+  overflow: hidden;
+}
+.camera-controls button {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  color: #10392d;
+}
+.camera-controls button:hover,
+.camera-controls button:focus-visible {
+  background: #d2eac5;
+  outline-offset: -4px;
+}
+.relief-details {
+  bottom: 10px;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  padding: 10px 13px;
+  line-height: 1.55;
+  max-width: calc(100% - 20px);
+}
+.relief-details a {
+  font-size: 0.68rem;
+  text-decoration: underline;
+  color: #395950;
+}
+.relief-hint {
+  right: 12px;
+  left: auto;
+  bottom: 12px;
+  padding: 8px 10px;
+  font-size: 0.75rem;
+}
+@container (max-width:650px) {
+  .relief-hint {
+    display: none;
+  }
+  .relief-pin:not(.primary) span {
+    display: none;
+  }
+  .relief-details {
+    font-size: 0.71rem;
+    padding: 6px 8px;
+  }
+  .relief-pin.primary span {
+    font-size: 12px;
+  }
+}
+.geo:not(.expanded) .camera-controls {
+  grid-template-columns: repeat(2, 40px);
+}
+.geo:not(.expanded) .camera-controls button {
+  min-height: 40px;
+}
+@container (max-width:450px) {
+  .geo:not(.expanded) .camera-controls {
+    grid-template-columns: repeat(2, 36px);
+  }
+  .geo:not(.expanded) .camera-controls button {
+    min-height: 36px;
+  }
+}
+@media (max-height: 490px) {
+  .relief .camera-controls {
+    grid-template-columns: repeat(2, 38px);
+  }
+  .camera-controls button {
+    min-height: 36px;
+  }
+  .relief-hint {
+    display: none;
+  }
+}
+
+.terrain-sample:not([hidden]) {
+  position: absolute;
+  pointer-events: none;
+  z-index: 3;
+  transform: translate(calc(-50% + var(--dx)), 10px);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  font-size: 11px;
+  background: #113933;
+  color: white;
+  border-radius: 6px;
+  padding: 6px;
+  box-shadow: 0 1px 5px #0004;
+}
+.terrain-sample:before {
+  content: "";
+  position: absolute;
+  left: calc(50% - var(--dx) - 5px);
+  top: -15px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #e46723;
+  border: 2px solid #fff;
+}

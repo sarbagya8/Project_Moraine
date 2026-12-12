@@ -26,6 +26,8 @@ function parseScryptPasswordHash(encodedHash: string) {
   if (
     algorithm !== "scrypt" ||
     extra ||
+    !saltHex ||
+    !expectedHex ||
     saltHex.length !== SCRYPT_SALT_BYTES * 2 ||
     expectedHex.length !== SCRYPT_KEY_BYTES * 2 ||
     !HEX.test(saltHex) ||
@@ -70,12 +72,7 @@ export function verifySession(
   if (!token || secret.length < 32) return null;
   const [payload, suppliedSignature, extra] = token.split(".");
   if (!payload || !suppliedSignature || extra) return null;
-  if (
-    !equalBuffers(
-      Buffer.from(suppliedSignature),
-      Buffer.from(signature(payload, secret)),
-    )
-  ) {
+  if (!equalBuffers(Buffer.from(suppliedSignature), Buffer.from(signature(payload, secret)))) {
     return null;
   }
   try {
@@ -111,10 +108,7 @@ export function isValidScryptPasswordHash(encodedHash: string) {
   return parseScryptPasswordHash(encodedHash) !== null;
 }
 
-export function hashScryptPassword(
-  password: string,
-  salt = randomBytes(SCRYPT_SALT_BYTES),
-) {
+export function hashScryptPassword(password: string, salt = randomBytes(SCRYPT_SALT_BYTES)) {
   if (!password) throw new Error("PASSWORD_REQUIRED");
   if (salt.length !== SCRYPT_SALT_BYTES) throw new Error("INVALID_SCRYPT_SALT");
   const derived = scryptSync(password, salt, SCRYPT_KEY_BYTES);
@@ -127,19 +121,12 @@ export function verifyAuthorityCredentials(
   expectedUsername: string,
   encodedHash: string,
 ) {
-  const usernameMatches = equalBuffers(
-    Buffer.from(username.trim()),
-    Buffer.from(expectedUsername),
-  );
+  const usernameMatches = equalBuffers(Buffer.from(username.trim()), Buffer.from(expectedUsername));
   const passwordMatches = verifyScryptPassword(password, encodedHash);
   return usernameMatches && passwordMatches;
 }
 
-export function createSessionCookieOptions(
-  token: string,
-  maxAge: number,
-  secure: boolean,
-) {
+export function createSessionCookieOptions(token: string, maxAge: number, secure: boolean) {
   return {
     name: SESSION_COOKIE_NAME,
     value: token,
@@ -157,8 +144,5 @@ export function keyedCodeHash(code: string, secret: string) {
 }
 
 export function verifyKeyedCode(code: string, expectedHash: string, secret: string) {
-  return equalBuffers(
-    Buffer.from(keyedCodeHash(code, secret)),
-    Buffer.from(expectedHash),
-  );
+  return equalBuffers(Buffer.from(keyedCodeHash(code, secret)), Buffer.from(expectedHash));
 }

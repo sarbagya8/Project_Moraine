@@ -1,10 +1,6 @@
 import { failure, readJson, success } from "@/lib/api-response";
 import { env } from "@/lib/env";
-import {
-  createSessionToken,
-  sessionCookie,
-  verifyPairingCode,
-} from "@/lib/portal-auth";
+import { createSessionToken, sessionCookie, verifyPairingCode } from "@/lib/portal-auth";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { withRequestContext } from "@/lib/request-context";
 import { getSupabaseAuthClient, getSupabaseServer } from "@/lib/supabase/server";
@@ -13,15 +9,11 @@ export const runtime = "nodejs";
 
 function signedIn(trekkerId: string) {
   const response = success({ role: "trekker", trekkerId });
-  response.cookies.set(
-    sessionCookie(createSessionToken("trekker", trekkerId)),
-  );
+  response.cookies.set(sessionCookie(createSessionToken("trekker", trekkerId)));
   return response;
 }
 
-export const POST = withRequestContext(
-  "/api/auth/trekker/login",
-  async (request) => {
+export const POST = withRequestContext("/api/auth/trekker/login", async (request) => {
   const limit = checkRateLimit(request, "trekker-login", 10, 15 * 60_000);
   if (!limit.allowed) {
     return failure(
@@ -35,18 +27,21 @@ export const POST = withRequestContext(
   }
   const parsed = await readJson(request);
   if (parsed.error) return parsed.error;
+  if (!parsed.data || typeof parsed.data !== "object" || Array.isArray(parsed.data))
+    return failure("VALIDATION_ERROR", "Invalid sign-in details.", 400);
   const body = parsed.data as Record<string, unknown>;
   const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body?.password === "string" ? body.password : "";
-  const trekkerId =
-    typeof body?.trekkerId === "string" ? body.trekkerId.trim() : "";
-  const pairingCode =
-    typeof body?.pairingCode === "string" ? body.pairingCode.trim() : "";
+  const trekkerId = typeof body?.trekkerId === "string" ? body.trekkerId.trim() : "";
+  const pairingCode = typeof body?.pairingCode === "string" ? body.pairingCode.trim() : "";
   if ("email" in body || "password" in body) {
-    if (!email || !password) return failure("VALIDATION_ERROR", "Email and password are required.", 400);
+    if (!email || !password || email.length > 254 || password.length > 128)
+      return failure("VALIDATION_ERROR", "Email and password are required.", 400);
     try {
-      const { data: auth, error: authError } = await getSupabaseAuthClient().auth.signInWithPassword({ email, password });
-      if (authError || !auth.user) return failure("INVALID_CREDENTIALS", "Email or password is incorrect.", 401);
+      const { data: auth, error: authError } =
+        await getSupabaseAuthClient().auth.signInWithPassword({ email, password });
+      if (authError || !auth.user)
+        return failure("INVALID_CREDENTIALS", "Email or password is incorrect.", 401);
       const { data: profile, error: profileError } = await getSupabaseServer()
         .from("trekkers")
         .select("id,is_active,role")
@@ -60,17 +55,17 @@ export const POST = withRequestContext(
     } catch (error) {
       const code = (error as { code?: string })?.code;
       if (["42703", "PGRST204"].includes(code || "")) {
-        return failure("ACCOUNT_SCHEMA_REQUIRED", "Email accounts are not enabled yet. Apply the account migration or use legacy pairing login.", 503);
+        return failure(
+          "ACCOUNT_SCHEMA_REQUIRED",
+          "Email accounts are not enabled yet. Apply the account migration or use legacy pairing login.",
+          503,
+        );
       }
       return failure("AUTH_UNAVAILABLE", "User login is temporarily unavailable.", 503);
     }
   }
   if (!trekkerId || !pairingCode) {
-    return failure(
-      "VALIDATION_ERROR",
-      "User ID and pairing code are required.",
-      400,
-    );
+    return failure("VALIDATION_ERROR", "User ID and pairing code are required.", 400);
   }
   try {
     const { data, error } = await getSupabaseServer()
@@ -81,16 +76,8 @@ export const POST = withRequestContext(
       .maybeSingle();
     if (error) throw error;
     const trekker = data?.trekkers as unknown as { is_active?: boolean } | null;
-    if (
-      !data ||
-      !trekker?.is_active ||
-      !verifyPairingCode(pairingCode, data.pairing_code_hash)
-    ) {
-      return failure(
-        "INVALID_PAIRING",
-        "The user ID or pairing code is incorrect.",
-        401,
-      );
+    if (!data || !trekker?.is_active || !verifyPairingCode(pairingCode, data.pairing_code_hash)) {
+      return failure("INVALID_PAIRING", "The user ID or pairing code is incorrect.", 401);
     }
     return signedIn(trekkerId);
   } catch (error) {
@@ -102,11 +89,6 @@ export const POST = withRequestContext(
         503,
       );
     }
-    return failure(
-      "DATABASE_ERROR",
-      "User login is temporarily unavailable.",
-      503,
-    );
+    return failure("DATABASE_ERROR", "User login is temporarily unavailable.", 503);
   }
-  },
-);
+});

@@ -1,0 +1,43 @@
+# MORAINE product review
+
+Baseline commit `74c38ed` on `main`. The local origin points to [Project_Moraine](https://github.com/sarbagya8/Project_Moraine). The initial pull was already current. The brief referenced two additional screenshots, but only the text brief was available in the attachment. The visual comparison uses Chromium captures of the original application with synthetic data.
+
+## Design choices
+
+Two homepage directions were rendered at desktop size. The first pairs the headline with a close view of a wrist device in use. The second separates the explanation and an engineering illustration. The first was selected because it places a person, the equipment and the terrain in the first screen. The technical view remains available next to the real prototype. The phone composition stacks the message and device to keep the controls readable.
+
+- [COROS VERTIX 2S](https://www.coros.com/vertix2s) informed the close product crop and compact specifications. [ZOLEO](https://www.zoleo.com/en-us) and [Somewear](https://www.somewearlabs.com/) informed the separation of device, phone and remote network. MORAINE explicitly states that it has no satellite link.
+- [CalTopo](https://caltopo.com/) informed the single map surface with a terrain switch. [Leaflet](https://leafletjs.com/) and [React Leaflet's bounds example](https://react-leaflet.js.org/docs/example-view-bounds/) informed fit and selection behavior. [Supercluster](https://github.com/mapbox/supercluster) keeps nearby unselected points grouped. A selected point remains individually accessible.
+- [RapidSOS](https://rapidsos.com/) informed the grouping of identity, time, position and case actions. The responder view separates open cases, recent signals and message evidence. A historical location can coexist with an open case.
+- [Codrops](https://tympanus.net/codrops/) and [Motion's layout examples](https://motion.dev/docs/react-layout-animations) informed short user-controlled transitions. CSS and React handle these interactions. Reduced motion skips reveals. The operational paths have no animation prerequisite.
+- [Playwright's route mocking](https://playwright.dev/docs/mock) and [device emulation](https://playwright.dev/docs/emulation) informed the synthetic browser harness. Local fixtures keep incident testing away from hosted accounts.
+
+## Issue inventory and refinement
+
+| Pass | Findings | Changes and verification |
+| --- | --- | --- |
+| Identity | Old names, repeated marketing sections, hardcoded measurements at risk of being mistaken for live data | One public name and mark, real prototype toggle, isolated five-stage walkthrough, local fonts, mobile image sizing, explicit concept and demo labels |
+| Operational usability | Cramped responder summary and map, uncertain freshness, hard-to-interpret SOS and notification state | Collapsible navigation, four measures, synchronized queue, selected case, timestamps, accuracy, missing-location list and clear provider states. Tested GPS denial, failed refresh, stale and missing inputs |
+| Visual polish | Small touch targets, narrow tables, mobile scrolling conflicts and chart continuity through gaps | Stacked phone actions, responsive case rows, modal confirmation, map wheel containment and fullscreen touch panning. The initial narrow case-table overflow was corrected and all sizes rerun |
+| Reliability | Duplicate submissions, optimistic status updates, old public access assumptions, identity fallback, provider acceptance confused with sending | Scoped receipt IDs, atomic audit and status transitions, short-lived status grants, server-verified device assignment, authenticated dashboard, signed receipt updates and external monitoring tests |
+
+The local `review` folder contains `before`, `concepts`, `pass1`, `pass2`, `pass3` and the final engineering pass in `after`. The review page links the original and current screenshots, video and machine-readable results. Fixtures use example names, routes and positions. Some baseline map tiles were unavailable. Additional captures deliberately block tile requests to verify fallback.
+
+## Verified locally
+
+- `npm run verify` completed type checking, ESLint, 101 passing tests and the Next.js production build. The browser used a production QA build with disposable credentials. Both the full and production-only npm dependency audits reported zero known vulnerabilities after the updates.
+- The isolated database test applied all 21 migrations, submitted eight overlapping requests, verified one incident, replayed both IDs after resolution, rejected a stale responder update and rolled back an invalid note. It checked out-of-order callbacks and denied anonymous reads. PGlite uses one connection, so this does not measure contention across independent PostgreSQL clients.
+- Chromium exercised 23 screens or states at widths 320, 375, 390, 430, 768, 1024, 1366, 1440 and 1920. All 207 checks passed without document-level horizontal overflow or uncaught page errors. Other checks covered long names, a 683 CSS-pixel reflow viewport at double pixel density, keyboard menus, dialog cancellation, touch navigation, chart hover, form validation, sign-in, session restoration, recovery requests, sign-out, forbidden access, ownership mismatch, emergency retry and status-link revocation.
+- Wheel input changed the displayed scale without moving the page, including at maximum zoom. A touch swipe moved the page over the embedded 2D map. Fullscreen enabled dragging. Street and terrain rendered with real tiles for synthetic positions. Tile failure preserved a text list.
+- The test runner called real Next.js handlers against an isolated Auth and PostgREST fixture for login, SOS, duplicate prevention, link sharing and monitoring. The browser supplied synthetic overview and detail responses. Provider tests intercepted outgoing requests. Twelve simulated browser subscriptions received one encrypted request each. Replaying the case did not send another batch. The tests also covered an expired subscription, temporary provider failure, private test alerts and secret rotation. In the built app, the QA fixture enrolled twelve simulated browsers, exercised the private test, processed a web SOS and a duplicate, verified one batch and removed one enrollment on sign-out. The browser suite also checked the notification controls using a simulated browser subscription. No live alerts were sent. The map checks covered SRTM metadata, search in Nepali, region changes, 3D rotation and zoom, elevation sampling, camera reset, historical GPS markers and case selection. An isolated phone location test confirmed that tracking starts and stops, cross-account uploads fail, and the SOS snapshot retains capture time and accuracy. With map and terrain downloads blocked, mobile navigation could return to 2D and select a landmark. A simulated service outage failed the monitor and a mocked GitHub client verified incident deduplication and recovery.
+- The configured Supabase project passed all 34 schema probes. The baseline lacked three tables. Migrations 018–021 were tested in isolation and with rollback before application. We verified role restrictions, row security and the aggregate query. One historical creation entry was restored from its original timestamp. No SOS status or notification was changed. The count-only audit covered seven tables.
+
+## Performance snapshot
+
+One local Chromium production run at 390 CSS pixels and 2× device pixel ratio measured 338,688 transferred bytes. DOMContentLoaded finished at 74 ms and the load event at 181 ms. The phone hero response contained 42,978 encoded bytes. The desktop heading and fonts were ready at 151 ms. See `review/after/results.json` for per-route timings. These loopback measurements use synthetic responses. Field performance will vary.
+
+Images use local responsive sources. Three.js loads on demand. Terrain is rendered when the view or its inputs change. Charts wait until the history section approaches the viewport. Hidden tabs skip ordinary portal refreshes. Map layers load on demand. A failed refresh preserves the last successful sync time and labels cached signals conservatively.
+
+## Remaining verification
+
+Apply the [deployment checklist](DEPLOYMENT_CHECKLIST.md) before field use. In particular, validate real phones, full browser zoom and assistive technologies, light and weather, real hardware and concurrent staging database connections. Verify hosted email recovery, Meta delivery, staff identity policy, monitoring secrets, the cloud schedule and optional notifications separately. There is no assurance of satellite coverage, medical accuracy, emergency-service integration or rescue dispatch.

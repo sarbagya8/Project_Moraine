@@ -20,6 +20,10 @@ type Profile = {
   currentMedications: string | null;
   healthNotes: string | null;
   emergencyNotes: string | null;
+  emergencyContactRelationship: string | null;
+  secondaryEmergencyContactName: string | null;
+  secondaryEmergencyContactPhone: string | null;
+  preferredLanguage: string | null;
   healthProfileSchemaReady: boolean;
 };
 
@@ -51,6 +55,10 @@ export function UserProfile() {
       await portalRequest("/api/trekker/profile", {
         method: "PATCH",
         body: JSON.stringify({
+          emergencyContactRelationship: formData.get("emergencyContactRelationship") || null,
+          secondaryEmergencyContactName: formData.get("secondaryEmergencyContactName") || null,
+          secondaryEmergencyContactPhone: formData.get("secondaryEmergencyContactPhone") || null,
+          preferredLanguage: formData.get("preferredLanguage") || null,
           name: formData.get("name"),
           dateOfBirth: formData.get("dateOfBirth") || null,
           mobileNumber: formData.get("mobileNumber") || null,
@@ -74,60 +82,97 @@ export function UserProfile() {
     }
   }
 
-  if (error) return <main className="portal-page"><ErrorState message={error} retry={() => void load()} /></main>;
-  if (!profile) return <main className="portal-page"><LoadingState label="Loading your profile…" /></main>;
+  if (error)
+    return (
+      <main className="portal-page">
+        <ErrorState message={error} retry={() => void load()} />
+      </main>
+    );
+  if (!profile)
+    return (
+      <main className="portal-page">
+        <LoadingState label="Loading your profile…" />
+      </main>
+    );
 
   return (
-    <main className="min-h-screen bg-[#f7f5f0] topo-contour-cream py-10 px-4 sm:px-6 lg:px-8">
+    <main className="min-h-screen py-10 px-4 sm:px-6 lg:px-8">
       <div className="max-w-3xl mx-auto space-y-8">
-        <div className="flex items-center justify-between border-b border-[#d8ded4] pb-5">
+        <div className="flex flex-wrap gap-4 items-center justify-between border-b border-[#d8ded4] pb-5">
           <div>
             <p className="eyebrow">Trekker Portal</p>
-            <h1 className="text-3xl sm:text-4xl font-extrabold text-[#0a2e1c] tracking-tight">My Expedition Profile</h1>
-            <p className="text-sm text-[#576b5d] mt-1">Manage emergency contacts and voluntary field response details.</p>
+            <h1 className="text-3xl sm:text-4xl font-extrabold text-[#0a2e1c] tracking-tight">
+              Trekker profile
+            </h1>
+            <p className="text-sm text-[#576b5d] mt-1">
+              Manage emergency contacts and voluntary field response details.
+            </p>
           </div>
-          <Link className="secondary-button" href="/user/dashboard">Back to Cockpit</Link>
+          <Link className="secondary-button" href="/user/dashboard">
+            Back to dashboard
+          </Link>
         </div>
 
         {!profile.healthProfileSchemaReady ? (
           <div className="bg-[#fff8e7] border border-[#e3cea0] text-[#6d521b] p-4 rounded-xl text-sm">
-            Optional response-profile storage is initializing in Supabase. Essential monitoring remains active.
+            Profile editing requires an updated database. Contact your administrator.
           </div>
         ) : null}
         {message ? (
-          <div className="bg-[#edf4ed] border border-[#b8cfbc] text-[#21573b] p-4 rounded-xl text-sm font-semibold" role="status">
+          <div
+            className="bg-[#edf4ed] border border-[#b8cfbc] text-[#21573b] p-4 rounded-xl text-sm font-semibold"
+            role="status"
+          >
             {message}
           </div>
         ) : null}
 
-        {/* Profile Settings Card (Reference Image 1) */}
-        <section className="forest-card space-y-6">
+        <section className="panel space-y-6">
           <div className="border-b border-[#1b5435] pb-3">
             <p className="eyebrow">Profile Settings</p>
             <h2 className="text-2xl font-bold">Personal &amp; Medical Notes</h2>
           </div>
 
-          <form className="space-y-4" action={(form) => void save(form)}>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save(new FormData(e.currentTarget));
+            }}
+          >
             <div>
-              <label>Full Name
+              <p className="muted">
+                {profile.email || "Device account"} · {profile.id}
+              </p>
+              <label>
+                Full Name
                 <input name="name" defaultValue={profile.name} required />
               </label>
             </div>
-            
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label>Date of Birth
-                <input name="dateOfBirth" type="date" max={new Date().toISOString().slice(0, 10)} defaultValue={profile.dateOfBirth || ""} />
+              <label>
+                Date of Birth
+                <input
+                  name="dateOfBirth"
+                  type="date"
+                  max={new Date().toISOString().slice(0, 10)}
+                  defaultValue={profile.dateOfBirth || ""}
+                />
               </label>
-              <label>Phone Number
+              <label>
+                Phone Number
                 <input name="mobileNumber" type="tel" defaultValue={profile.mobileNumber || ""} />
               </label>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label>Area / Address
+              <label>
+                Area / Address
                 <input name="address" defaultValue={profile.address || ""} />
               </label>
-              <label>Blood Group
+              <label>
+                Blood Group
                 <select name="bloodGroup" defaultValue={profile.bloodGroup || ""}>
                   <option value="">Not provided</option>
                   {["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-", "Unknown"].map((value) => (
@@ -138,7 +183,8 @@ export function UserProfile() {
             </div>
 
             <div>
-              <label>Medical &amp; Expedition Notes
+              <label>
+                Medical &amp; Expedition Notes
                 <textarea
                   name="healthNotes"
                   rows={3}
@@ -149,7 +195,8 @@ export function UserProfile() {
             </div>
 
             <div>
-              <label>Allergies &amp; Medications
+              <label>
+                Allergies &amp; Medications
                 <textarea
                   name="allergies"
                   rows={2}
@@ -160,7 +207,28 @@ export function UserProfile() {
             </div>
 
             <div>
-              <label>Emergency Triage Notes
+              <label>
+                Known conditions
+                <textarea
+                  name="knownConditions"
+                  rows={2}
+                  defaultValue={profile.knownConditions || ""}
+                />
+              </label>
+              <label>
+                Current medications
+                <textarea
+                  name="currentMedications"
+                  rows={2}
+                  defaultValue={profile.currentMedications || ""}
+                />
+              </label>
+              <label>
+                Preferred language
+                <input name="preferredLanguage" defaultValue={profile.preferredLanguage || ""} />
+              </label>
+              <label>
+                Emergency notes
                 <textarea
                   name="emergencyNotes"
                   rows={2}
@@ -172,21 +240,61 @@ export function UserProfile() {
 
             <div className="border-t border-[#1b5435] pt-5 mt-6">
               <p className="eyebrow">Emergency Contacts</p>
-              <h3 className="text-xl font-bold mb-4">Designated Safety Contacts</h3>
+              <h3 className="text-xl font-bold mb-4">Safety contacts</h3>
+              <p className="muted">
+                These contacts are for responder reference only. They do not change the configured
+                WhatsApp recipient.
+              </p>
+              <label>
+                Relationship
+                <input
+                  name="emergencyContactRelationship"
+                  defaultValue={profile.emergencyContactRelationship || ""}
+                />
+              </label>
+              <label>
+                Secondary contact
+                <input
+                  name="secondaryEmergencyContactName"
+                  defaultValue={profile.secondaryEmergencyContactName || ""}
+                />
+              </label>
+              <label>
+                Secondary phone
+                <input
+                  name="secondaryEmergencyContactPhone"
+                  type="tel"
+                  defaultValue={profile.secondaryEmergencyContactPhone || ""}
+                />
+              </label>
 
               <div className="space-y-4">
-                <label>Primary Contact Name
-                  <input name="emergencyContactName" defaultValue={profile.emergencyContactName || ""} placeholder="Contact Name" />
+                <label>
+                  Primary Contact Name
+                  <input
+                    name="emergencyContactName"
+                    defaultValue={profile.emergencyContactName || ""}
+                    placeholder="Contact Name"
+                  />
                 </label>
-                <label>Primary Contact Phone
-                  <input name="emergencyContactPhone" type="tel" defaultValue={profile.emergencyContactPhone || ""} placeholder="+1-xxx-xxx-xxxx" />
+                <label>
+                  Primary Contact Phone
+                  <input
+                    name="emergencyContactPhone"
+                    type="tel"
+                    defaultValue={profile.emergencyContactPhone || ""}
+                  />
                 </label>
               </div>
             </div>
 
             <div className="pt-4">
-              <button className="primary-button w-full sm:w-auto" type="submit" disabled={saving || !profile.healthProfileSchemaReady}>
-                {saving ? "Saving Profile…" : "Save Expedition Profile"}
+              <button
+                className="primary-button w-full sm:w-auto"
+                type="submit"
+                disabled={saving || !profile.healthProfileSchemaReady}
+              >
+                {saving ? "Saving Profile…" : "Save profile"}
               </button>
             </div>
           </form>

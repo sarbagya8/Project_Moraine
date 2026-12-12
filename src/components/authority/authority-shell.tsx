@@ -1,67 +1,102 @@
 "use client";
-
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
+import {
+  LayoutDashboard,
+  Inbox,
+  Users,
+  Watch,
+  MapPinned,
+  Send,
+  History,
+  Activity,
+  Settings,
+  PanelLeft,
+  LogOut,
+  Menu,
+} from "lucide-react";
 import { portalRequest } from "@/lib/portal-api";
+import { unsubscribeBrowser } from "./push-settings";
 import { BrandLogo } from "@/components/shared/brand-logo";
 
 const links = [
-  ["Command center", "/responder/dashboard"],
-  ["Active cases", "/responder/cases"],
-  ["Trekkers", "/responder/users"],
-  ["Safety devices", "/responder/devices"],
-  ["Alert delivery", "/responder/notifications"],
-  ["Case history", "/responder/case-history"],
-  ["Settings", "/responder/settings"],
+  ["Command center", "dashboard", LayoutDashboard],
+  ["Active cases", "cases", Inbox],
+  ["Trekker directory", "users", Users],
+  ["Safety devices", "devices", Watch],
+  ["Map", "map", MapPinned],
+  ["Alert delivery", "notifications", Send],
+  ["Case history", "case-history", History],
+  ["System health", "health", Activity],
+  ["Settings", "settings", Settings],
 ] as const;
-
 export function AuthorityShell({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
+  const path = usePathname();
   const router = useRouter();
-  const [open, setOpen] = useState(false);
-
+  const [open, show] = useState(false);
+  const [compact, collapse] = useState(false);
+  const [error, fail] = useState(false);
   async function logout() {
-    await portalRequest("/api/auth/logout", { method: "POST" });
-    router.replace("/responder/login");
-    router.refresh();
+    try {
+      await portalRequest("/api/auth/logout", { method: "POST" });
+      await unsubscribeBrowser().catch(()=>{});
+      router.replace("/responder/login");
+      router.refresh();
+    } catch {
+      fail(true);
+    }
   }
-
   return (
-    <div className="portal-layout">
+    <div
+      className={compact ? "portal-layout compact" : "portal-layout"}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") show(false);
+      }}
+    >
       <header className="mobile-header">
-        <BrandLogo variant="dark" subtitle="Responder" size="sm" onClick={() => setOpen(false)} />
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls="responder-navigation"
-          onClick={() => setOpen((value) => !value)}
-        >
-          Menu
+        <BrandLogo variant="dark" size="sm" subtitle="Responder" />
+        <button aria-label="Menu" aria-expanded={open} onClick={() => show(!open)}>
+          <Menu />
         </button>
       </header>
-      <aside id="responder-navigation" className={open ? "portal-sidebar is-open" : "portal-sidebar"}>
-        <div className="space-y-1">
-          <BrandLogo variant="dark" subtitle="Responder" size="md" onClick={() => setOpen(false)} />
-          <p className="sidebar-caption text-[11px] font-bold tracking-widest text-[#aec0af] pt-1">
-            Responder command center
-          </p>
-        </div>
-        <nav aria-label="Responder navigation">
-          {links.map(([label, href]) => (
-            <Link
-              key={href}
-              href={href}
-              aria-current={pathname === href || pathname.startsWith(`${href}/`) ? "page" : undefined}
-              onClick={() => setOpen(false)}
-            >
-              {label}
-            </Link>
-          ))}
-        </nav>
-        <button className="logout-button" type="button" onClick={() => void logout()}>
-          Logout
+      {open && (
+        <button className="nav-shade" aria-label="Close navigation" onClick={() => show(false)} />
+      )}
+      <aside className={open ? "portal-sidebar is-open" : "portal-sidebar"}>
+        <BrandLogo variant="dark" size="sm" />
+        <button
+          className="shrink"
+          aria-label="Toggle sidebar"
+          aria-expanded={!compact}
+          onClick={() => collapse(!compact)}
+        >
+          <PanelLeft />
+          <span>Responder</span>
         </button>
+        <nav aria-label="Responder navigation">
+          {links.map(([title, slug, Icon]) => {
+            const href = "/responder/" + slug;
+            return (
+              <Link
+                key={href}
+                href={href}
+                title={title}
+                aria-label={title}
+                aria-current={path.startsWith(href) ? "page" : undefined}
+                onClick={() => show(false)}
+              >
+                <Icon />
+                <span>{title}</span>
+              </Link>
+            );
+          })}
+        </nav>
+        <button className="logout-button" aria-label="Sign out" onClick={logout}>
+          <LogOut />
+          <span>Sign out</span>
+        </button>
+        {error && <p role="alert">Sign out failed. Retry.</p>}
       </aside>
       <main className="portal-content">{children}</main>
     </div>

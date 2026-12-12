@@ -24,27 +24,22 @@ export type TrustedContacts = {
 };
 
 export function aggregateNotificationStatus(results: NotificationResult[]) {
-  return aggregateStoredNotificationStatus(
-    results.map((result) => result.status),
-  );
+  return aggregateStoredNotificationStatus(results.map((result) => result.status));
 }
 
-export function aggregateStoredNotificationStatus(
-  statuses: NotificationStatus[],
-) {
+export function aggregateStoredNotificationStatus(statuses: NotificationStatus[]) {
   const priority: NotificationStatus[] = [
     "read",
     "delivered",
     "sent",
     "accepted",
     "queued",
+    "pending",
     "simulated",
   ];
   return (
     priority.find((status) => statuses.includes(status)) ??
-    (statuses.includes("failed")
-      ? "failed"
-      : "not_configured")
+    (statuses.includes("failed") ? "failed" : "not_configured")
   );
 }
 

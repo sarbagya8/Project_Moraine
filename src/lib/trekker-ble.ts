@@ -1,3 +1,4 @@
+import { submissionId } from "./portal-api";
 import {
   ARGUS_BLE,
   ARGUS_READING_PERSIST_INTERVAL_MS,
@@ -55,12 +56,7 @@ export type BleSos = {
 };
 
 export type GpsStatus =
-  | "permission_not_requested"
-  | "requesting"
-  | "available"
-  | "denied"
-  | "unavailable"
-  | "stale";
+  "permission_not_requested" | "requesting" | "available" | "denied" | "unavailable" | "stale";
 
 export type GpsSnapshot = {
   status: GpsStatus;
@@ -81,16 +77,12 @@ export type SosDeliveryState = {
   duplicate?: boolean;
 };
 
-export type DatabaseSyncState =
-  | "not started"
-  | "syncing"
-  | "pending sync"
-  | "synced"
-  | "failed";
+export type DatabaseSyncState = "not started" | "syncing" | "pending sync" | "synced" | "failed";
 
 export type BridgeQueueItem = {
   id: string;
   kind: "reading" | "location" | "sos";
+  owner?: string | null;
   path: string;
   body: Record<string, unknown>;
   createdAt: string;
@@ -110,9 +102,7 @@ type BluetoothCharacteristic = EventTarget & {
   stopNotifications?(): Promise<BluetoothCharacteristic>;
 };
 
-export function bleCharacteristicCapabilities(
-  properties: BluetoothCharacteristic["properties"],
-) {
+export function bleCharacteristicCapabilities(properties: BluetoothCharacteristic["properties"]) {
   return {
     canRead: properties?.read === true,
     canNotify: properties?.notify === true,
@@ -196,9 +186,7 @@ export function detectBleEnvironment(
   return "ready";
 }
 
-export function bluetoothDiscoveryOptions(
-  mode: BleDiscoveryMode,
-): BluetoothRequestOptions {
+export function bluetoothDiscoveryOptions(mode: BleDiscoveryMode): BluetoothRequestOptions {
   if (mode === "diagnostic_all_devices") {
     return {
       acceptAllDevices: true,
@@ -217,7 +205,8 @@ function bluetoothApi() {
 }
 
 function bleDiagnostic(event: string, details: Record<string, unknown> = {}) {
-  console.info("[ARGUS BLE]", event, details);
+  if (process.env.NODE_ENV === "development")
+    console.debug("[MORAINE BLE]", event, Object.keys(details));
 }
 
 function connectionActionMessage(operation: string, error: unknown) {
@@ -239,13 +228,6 @@ function connectionActionMessage(operation: string, error: unknown) {
     default:
       return error instanceof Error ? error.message : "BLE connection failed.";
   }
-}
-
-function hexadecimalBytes(value: DataView) {
-  return Array.from(
-    new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
-    (byte) => byte.toString(16).padStart(2, "0"),
-  ).join(" ");
 }
 
 function nullablePacketInteger(value: string) {
@@ -277,14 +259,8 @@ export const esp32TelemetryPacketSchema = z
 
 export type Esp32TelemetryPacket = z.infer<typeof esp32TelemetryPacketSchema>;
 
-function rangedTelemetryNumber(
-  value: number | undefined,
-  minimum: number,
-  maximum: number,
-) {
-  return value !== undefined && value >= minimum && value <= maximum
-    ? value
-    : null;
+function rangedTelemetryNumber(value: number | undefined, minimum: number, maximum: number) {
+  return value !== undefined && value >= minimum && value <= maximum ? value : null;
 }
 
 export function normalizeEsp32TelemetryPacket(
@@ -295,17 +271,14 @@ export function normalizeEsp32TelemetryPacket(
   const result = esp32TelemetryPacketSchema.safeParse(value);
   if (!result.success) return null;
   const packet = result.data;
+  const missingBarometer = packet.pressure === 0;
   const validHeartRate = packet.hr >= 20 && packet.hr <= 240;
   const validSpo2 = packet.spo2 >= 50 && packet.spo2 <= 100;
   const bothUnavailable = packet.hr <= 0 && packet.spo2 <= 0;
   const sensorState: ArgusSensorState =
-    validHeartRate && validSpo2
-      ? "valid"
-      : bothUnavailable
-        ? "no_finger"
-        : "invalid";
+    validHeartRate && validSpo2 ? "valid" : bothUnavailable ? "no_finger" : "invalid";
   const currentAltitude = rangedTelemetryNumber(
-    packet.current_altitude ?? packet.altitude,
+    missingBarometer ? undefined : (packet.current_altitude ?? packet.altitude),
     -500,
     9_000,
   );
@@ -315,12 +288,16 @@ export function normalizeEsp32TelemetryPacket(
     spo2: sensorState === "valid" ? packet.spo2 : null,
     altitude: currentAltitude,
     pressure: rangedTelemetryNumber(packet.pressure, 100, 1_200),
-    temperature: rangedTelemetryNumber(packet.temperature, -50, 80),
+    temperature: rangedTelemetryNumber(missingBarometer ? undefined : packet.temperature, -50, 80),
     temperatureType:
-      rangedTelemetryNumber(packet.temperature, -50, 80) === null
+      rangedTelemetryNumber(missingBarometer ? undefined : packet.temperature, -50, 80) === null
         ? null
         : "ambient",
-    startAltitude: rangedTelemetryNumber(packet.start_altitude, -500, 9_000),
+    startAltitude: rangedTelemetryNumber(
+      missingBarometer ? undefined : packet.start_altitude,
+      -500,
+      9_000,
+    ),
     currentAltitude,
     averageSpeed: rangedTelemetryNumber(packet.average_speed, 0, 100),
     distance: rangedTelemetryNumber(packet.distance, 0, 10_000_000),
@@ -460,9 +437,7 @@ export function parseArgusTextPacket(text: string): unknown {
     return {
       type: "device_info",
       deviceId: fields[1],
-      ...(fields.length === 3 && fields[2]
-        ? { firmwareVersion: fields[2] }
-        : {}),
+      ...(fields.length === 3 && fields[2] ? { firmwareVersion: fields[2] } : {}),
     };
   }
   if (fields[0] === "DATA" && fields.length === 4) {
@@ -507,23 +482,18 @@ export function parseArgusTextPacket(text: string): unknown {
 }
 
 function decodeBleText(value: DataView): string | null {
-  const bytes = value.buffer.slice(
-    value.byteOffset,
-    value.byteOffset + value.byteLength,
-  );
+  const bytes = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
     bleDiagnostic("payload_decode_failed", {
       byteLength: value.byteLength,
-      hexadecimalBytes: hexadecimalBytes(value),
     });
     return null;
   }
   bleDiagnostic("payload_received", {
     byteLength: value.byteLength,
-    decodedUtf8Text: text.slice(0, 240),
   });
   return text;
 }
@@ -534,10 +504,7 @@ function decodeBlePacket(value: DataView): unknown {
   const packet = parseArgusTextPacket(text.replace(/\0+$/g, "").trim());
   bleDiagnostic("payload_decode_result", {
     parsed: packet !== null,
-    packetType:
-      isRecord(packet) && typeof packet.type === "string"
-        ? packet.type
-        : "invalid",
+    packetType: isRecord(packet) && typeof packet.type === "string" ? packet.type : "invalid",
   });
   return packet;
 }
@@ -547,9 +514,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function shortString(value: unknown, max = 100) {
-  return typeof value === "string" &&
-    value.trim().length > 0 &&
-    value.length <= max
+  return typeof value === "string" && value.trim().length > 0 && value.length <= max
     ? value.trim()
     : null;
 }
@@ -563,9 +528,7 @@ export function parseBleIdentity(value: unknown): BleIdentity | null {
   if (!isRecord(value) || value.type !== "device_info") return null;
   const deviceId = shortString(value.deviceId);
   const firmwareVersion =
-    value.firmwareVersion == null
-      ? null
-      : shortString(value.firmwareVersion, 40);
+    value.firmwareVersion == null ? null : shortString(value.firmwareVersion, 40);
   const trekkerId = value.trekkerId == null ? null : shortString(value.trekkerId);
   if (
     !deviceId ||
@@ -609,11 +572,7 @@ export function parseBleReading(
     return null;
   }
   const temperatureType =
-    temperature === null
-      ? null
-      : value.temperatureType === "ambient"
-        ? "ambient"
-        : undefined;
+    temperature === null ? null : value.temperatureType === "ambient" ? "ambient" : undefined;
   if (temperatureType === undefined) return null;
   if (
     sensorState === "valid" &&
@@ -634,13 +593,13 @@ export function parseBleReading(
     typeof value.capturedAt === "number" &&
     Number.isInteger(value.capturedAt) &&
     value.capturedAt >= 0 &&
-    value.capturedAt <= 0xFFFFFFFF
+    value.capturedAt <= 0xffffffff
       ? value.capturedAt
       : undefined;
   const stringCapture = shortString(value.capturedAt, 40);
   const capturedAt =
     numericCapture === undefined
-      ? stringCapture ?? receivedAt.toISOString()
+      ? (stringCapture ?? receivedAt.toISOString())
       : receivedAt.toISOString();
   if (!capturedAt || !Number.isFinite(Date.parse(capturedAt))) return null;
 
@@ -652,9 +611,7 @@ export function parseBleReading(
     temperatureType,
     altitude,
     capturedAt,
-    ...(numericCapture === undefined
-      ? {}
-      : { deviceCapturedAtMs: numericCapture }),
+    ...(numericCapture === undefined ? {} : { deviceCapturedAtMs: numericCapture }),
     sensorState,
     pressure: null,
     startAltitude: null,
@@ -669,10 +626,7 @@ export function parseBleReading(
   };
 }
 
-export function parseBleSos(
-  value: unknown,
-  receivedAt = new Date(),
-): BleSos | null {
+export function parseBleSos(value: unknown, receivedAt = new Date()): BleSos | null {
   if (!isRecord(value)) return null;
   const eventId = shortString(value.eventId);
   const deviceId = shortString(value.deviceId);
@@ -681,13 +635,13 @@ export function parseBleSos(
     typeof value.pressedAt === "number" &&
     Number.isInteger(value.pressedAt) &&
     value.pressedAt >= 0 &&
-    value.pressedAt <= 0xFFFFFFFF
+    value.pressedAt <= 0xffffffff
       ? value.pressedAt
       : undefined;
   const stringPressedAt = shortString(value.pressedAt, 40);
   const pressedAt =
     numericPressedAt === undefined
-      ? stringPressedAt ?? receivedAt.toISOString()
+      ? (stringPressedAt ?? receivedAt.toISOString())
       : receivedAt.toISOString();
   if (
     !eventId ||
@@ -705,16 +659,13 @@ export function parseBleSos(
     deviceId,
     trekkerId,
     pressedAt,
-    ...(numericPressedAt === undefined
-      ? {}
-      : { devicePressedAtMs: numericPressedAt }),
+    ...(numericPressedAt === undefined ? {} : { devicePressedAtMs: numericPressedAt }),
     source: "physical_button",
   };
 }
 
 export type ParsedArgusPacket =
-  | { type: "sensor"; reading: BleReading }
-  | { type: "sos"; sos: BleSos };
+  { type: "sensor"; reading: BleReading } | { type: "sos"; sos: BleSos };
 
 export function parseArgusPacket(
   value: unknown,
@@ -723,11 +674,7 @@ export function parseArgusPacket(
 ): ParsedArgusPacket | null {
   if (!isRecord(value)) return null;
   if ("hr" in value && "spo2" in value && verifiedDeviceId) {
-    const reading = normalizeEsp32TelemetryPacket(
-      value,
-      verifiedDeviceId,
-      receivedAt,
-    );
+    const reading = normalizeEsp32TelemetryPacket(value, verifiedDeviceId, receivedAt);
     return reading ? { type: "sensor", reading } : null;
   }
   const packetType =
@@ -751,7 +698,9 @@ export function parseArgusPacket(
   return null;
 }
 
+let memoryQueue: BridgeQueueItem[] | null = null;
 function readQueue(): BridgeQueueItem[] {
+  if (memoryQueue) return memoryQueue;
   if (typeof localStorage === "undefined") return [];
   try {
     const value = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]") as unknown;
@@ -760,6 +709,8 @@ function readQueue(): BridgeQueueItem[] {
           (item) =>
             isRecord(item) &&
             typeof item.id === "string" &&
+            isRecord(item.body) &&
+            typeof item.createdAt === "string" &&
             ["reading", "location", "sos"].includes(String(item.kind)),
         ) as BridgeQueueItem[])
       : [];
@@ -769,11 +720,12 @@ function readQueue(): BridgeQueueItem[] {
 }
 
 function writeQueue(items: BridgeQueueItem[]) {
-  if (typeof localStorage === "undefined") return;
+  const keep = items.slice(0, MAX_QUEUE_ITEMS);
   try {
-    localStorage.setItem(QUEUE_KEY, JSON.stringify(items.slice(0, MAX_QUEUE_ITEMS)));
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(keep));
+    memoryQueue = null;
   } catch {
-    // Live monitoring must continue even when storage is disabled or full.
+    memoryQueue = keep;
   }
 }
 
@@ -788,10 +740,7 @@ export function prioritizeBridgeQueue(items: BridgeQueueItem[]) {
 
 function enqueue(item: BridgeQueueItem) {
   writeQueue(
-    prioritizeBridgeQueue([
-      item,
-      ...readQueue().filter((queued) => queued.id !== item.id),
-    ]),
+    prioritizeBridgeQueue([item, ...readQueue().filter((queued) => queued.id !== item.id)]),
   );
 }
 
@@ -831,9 +780,7 @@ function locationBody(deviceId: string, position: GeolocationPosition) {
     latitude: position.coords.latitude,
     longitude: position.coords.longitude,
     accuracyMeters: position.coords.accuracy,
-    ...(position.coords.altitude == null
-      ? {}
-      : { altitude: position.coords.altitude }),
+    ...(position.coords.altitude == null ? {} : { altitude: position.coords.altitude }),
     capturedAt: new Date(position.timestamp).toISOString(),
   };
 }
@@ -856,24 +803,20 @@ function gpsSnapshot(
 ): GpsSnapshot {
   const ageMs = Math.max(0, now - position.timestamp);
   return {
-    status: gpsStatusForTimestamp(
-      new Date(position.timestamp).toISOString(),
-      staleAfterMs,
-      now,
-    ),
+    status: gpsStatusForTimestamp(new Date(position.timestamp).toISOString(), staleAfterMs, now),
     latitude: position.coords.latitude,
     longitude: position.coords.longitude,
     accuracyMeters: position.coords.accuracy,
-    ...(position.coords.altitude == null
-      ? {}
-      : { altitude: position.coords.altitude }),
+    ...(position.coords.altitude == null ? {} : { altitude: position.coords.altitude }),
     capturedAt: new Date(position.timestamp).toISOString(),
     ageMs,
   };
 }
 
 async function sendQueued(item: BridgeQueueItem) {
-  const response = await fetch(item.path, {
+  const path = item.kind === "reading" ? "readings" : item.kind;
+  const response = await fetch("/api/trekker/device/" + path, {
+    signal: AbortSignal.timeout(25000),
     method: "POST",
     credentials: "include",
     cache: "no-store",
@@ -895,14 +838,15 @@ async function sendQueued(item: BridgeQueueItem) {
   } | null;
   if (!response.ok || !result?.success) {
     const code = result?.error?.code || "BRIDGE_REQUEST_FAILED";
-    const diagnostic = [
-      `HTTP ${response.status}`,
-      requestId ? `request ${requestId}` : null,
-    ].filter(Boolean).join(", ");
+    const diagnostic = [`HTTP ${response.status}`, requestId ? `request ${requestId}` : null]
+      .filter(Boolean)
+      .join(", ");
     throw new Error(
       `${result?.error?.message || "Bridge request failed."} [${code}; ${diagnostic}]`,
     );
   }
+  if (item.kind === "sos" && !result.data?.event?.id)
+    throw new Error("The server did not confirm an SOS record.");
   return result.data ?? {};
 }
 
@@ -965,9 +909,7 @@ export class TrekkerBleBridge {
       this.releaseDevice(true);
       this.setConnectionStage("chooser_opened");
       this.connectionOperation = "device_chooser";
-      this.device = await bluetoothApi()!.requestDevice(
-        bluetoothDiscoveryOptions(mode),
-      );
+      this.device = await bluetoothApi()!.requestDevice(bluetoothDiscoveryOptions(mode));
       this.setConnectionStage("device_selected", {
         deviceName: this.device.name ?? null,
         discoveryMode: mode,
@@ -994,18 +936,13 @@ export class TrekkerBleBridge {
         );
       } else {
         if (!this.identity) this.handlers.onConnection("disconnected");
-        this.handlers.onMessage(
-          connectionActionMessage(this.connectionOperation, error),
-        );
+        this.handlers.onMessage(connectionActionMessage(this.connectionOperation, error));
       }
       this.releaseDevice(true);
     }
   }
 
-  private setConnectionStage(
-    stage: BleConnectionStage,
-    details: Record<string, unknown> = {},
-  ) {
+  private setConnectionStage(stage: BleConnectionStage, details: Record<string, unknown> = {}) {
     this.connectionStage = stage;
     this.handlers.onStage(stage);
     bleDiagnostic(stage, details);
@@ -1028,16 +965,14 @@ export class TrekkerBleBridge {
   }
 
   async retrySos(eventId: string) {
-    const pending = readQueue().some(
-      (item) => item.kind === "sos" && item.id === eventId,
-    );
+    const pending = readQueue().some((item) => item.kind === "sos" && item.id === eventId);
     if (!pending) return;
     this.handlers.onSosState({
       eventId,
       status: navigator.onLine ? "sending" : "queued",
       message: navigator.onLine
         ? "Retrying the same SOS event safely."
-        : "SOS remains saved until internet returns.",
+        : "Offline. Keep this page open and use another emergency channel.",
     });
     await this.flushQueue();
   }
@@ -1065,20 +1000,15 @@ export class TrekkerBleBridge {
       serviceUuid: ARGUS_BLE.service,
     });
     this.connectionOperation = "required_characteristic_discovery";
-    const argusCharacteristic = await service.getCharacteristic(
-      ARGUS_BLE.characteristic,
-    );
+    const argusCharacteristic = await service.getCharacteristic(ARGUS_BLE.characteristic);
     const characteristicProperties = argusCharacteristic.properties;
-    const capabilities = bleCharacteristicCapabilities(
-      characteristicProperties,
-    );
+    const capabilities = bleCharacteristicCapabilities(characteristicProperties);
     bleDiagnostic("characteristic_properties", {
       read: characteristicProperties?.read ?? null,
       notify: characteristicProperties?.notify ?? null,
       indicate: characteristicProperties?.indicate ?? null,
       write: characteristicProperties?.write ?? null,
-      writeWithoutResponse:
-        characteristicProperties?.writeWithoutResponse ?? null,
+      writeWithoutResponse: characteristicProperties?.writeWithoutResponse ?? null,
     });
     this.setConnectionStage("characteristic_found", {
       characteristicUuid: ARGUS_BLE.characteristic,
@@ -1109,8 +1039,7 @@ export class TrekkerBleBridge {
         // device is sufficient to continue to notifications safely.
         bleDiagnostic("identity_read_failed", {
           errorName: error instanceof Error ? error.name : "UnknownError",
-          errorMessage:
-            error instanceof Error ? error.message.slice(0, 120) : "Read failed",
+          errorMessage: error instanceof Error ? error.message.slice(0, 120) : "Read failed",
           continuingWithAssignedDevice: true,
         });
       }
@@ -1119,15 +1048,10 @@ export class TrekkerBleBridge {
         reason: "characteristic_read_unsupported",
       });
     }
-    if (
-      firmwareIdentity &&
-      firmwareIdentity.deviceId !== this.expected.deviceId
-    ) {
+    if (firmwareIdentity && firmwareIdentity.deviceId !== this.expected.deviceId) {
       this.handlers.onConnection("device_mismatch");
       server.disconnect();
-      throw new Error(
-        "The selected MORAINE wristband is not the device assigned to this user.",
-      );
+      throw new Error("The selected MORAINE wristband is not the device assigned to this user.");
     }
     const identity: BleIdentity = firmwareIdentity ?? {
       deviceId: this.expected.deviceId,
@@ -1152,9 +1076,14 @@ export class TrekkerBleBridge {
       body: JSON.stringify(identity),
     });
     const verificationBody = (await verification.json().catch(() => null)) as {
+      data?: { verified?: boolean; deviceId?: string; trekkerId?: string };
       error?: { message?: string };
     } | null;
-    if (!verification.ok) {
+    if (
+      !verification.ok ||
+      !verificationBody?.data?.verified ||
+      verificationBody.data.deviceId !== identity.deviceId
+    ) {
       bleDiagnostic("device_verification", {
         deviceId: identity.deviceId,
         verified: false,
@@ -1173,6 +1102,7 @@ export class TrekkerBleBridge {
       identitySource: identity.identitySource,
     });
 
+    identity.trekkerId = verificationBody.data.trekkerId ?? identity.trekkerId;
     this.identity = identity;
     this.handlers.onIdentity(identity);
     this.argusCharacteristic = argusCharacteristic;
@@ -1180,10 +1110,7 @@ export class TrekkerBleBridge {
       "characteristicvaluechanged",
       this.receivedArgusData,
     );
-    this.argusCharacteristic.addEventListener(
-      "characteristicvaluechanged",
-      this.receivedArgusData,
-    );
+    this.argusCharacteristic.addEventListener("characteristicvaluechanged", this.receivedArgusData);
     const properties = this.argusCharacteristic.properties;
     if (!bleCharacteristicCapabilities(properties).canNotify) {
       throw new Error("The confirmed MORAINE characteristic does not support notifications.");
@@ -1284,21 +1211,24 @@ export class TrekkerBleBridge {
     if (!value) return;
     const text = decodeBleText(value);
     if (text === null) {
-      this.handlers.onMessage("MORAINE received data from the wristband but could not decode the latest reading.");
+      this.handlers.onMessage(
+        "MORAINE received data from the wristband but could not decode the latest reading.",
+      );
       return;
     }
     const result = this.packetAssembler.push(text);
     bleDiagnostic("packet_reassembly", {
       byteLength: value.byteLength,
-      beginsWith: text.slice(0, 24),
-      endsWith: text.slice(-24),
+
       buffered: result.buffered,
       droppedIncomplete: result.droppedIncomplete,
       completePacketCount: result.packets.length,
       parseError: result.parseError,
     });
     if (result.parseError) {
-      this.handlers.onMessage("MORAINE received data from the wristband but could not decode the latest reading.");
+      this.handlers.onMessage(
+        "MORAINE received data from the wristband but could not decode the latest reading.",
+      );
     }
     for (const packet of result.packets) {
       void this.handleArgusPacket(packet);
@@ -1316,7 +1246,9 @@ export class TrekkerBleBridge {
     }
     const parsed = parseArgusPacket(packet, this.identity?.deviceId);
     if (!parsed) {
-      this.handlers.onMessage("MORAINE received data from the wristband but could not decode the latest reading.");
+      this.handlers.onMessage(
+        "MORAINE received data from the wristband but could not decode the latest reading.",
+      );
       bleDiagnostic("payload_parsed", {
         messageType: "invalid",
         valid: false,
@@ -1356,9 +1288,7 @@ export class TrekkerBleBridge {
       this.latestValidReading = reading;
       this.handlers.onMessage("Live MAX30102 data received.");
     } else {
-      this.handlers.onMessage(
-        `MAX30102 status: ${reading.sensorState.replaceAll("_", " ")}.`,
-      );
+      this.handlers.onMessage(`MAX30102 status: ${reading.sensorState.replaceAll("_", " ")}.`);
     }
 
     const fallTransition = telemetryBooleanTransition(
@@ -1392,7 +1322,7 @@ export class TrekkerBleBridge {
     if (sosTransition.activated) {
       let eventId = activeTelemetrySosId(sosStorageKey);
       if (!eventId) {
-        eventId = `ble-${crypto.randomUUID()}`;
+        eventId = `ble-${submissionId()}`;
         storeActiveTelemetrySosId(sosStorageKey, eventId);
       }
       void this.handleSosPacket({
@@ -1410,6 +1340,7 @@ export class TrekkerBleBridge {
 
     if (this.shouldPersistReading(reading)) {
       enqueue({
+        owner: this.identity?.trekkerId,
         id: `${reading.deviceId}-reading-${reading.capturedAt}`,
         kind: "reading",
         path: "/api/trekker/device/readings",
@@ -1474,25 +1405,28 @@ export class TrekkerBleBridge {
       status: navigator.onLine ? "sending" : "queued",
       message: navigator.onLine
         ? "Physical SOS received. Confirming it with MORAINE now."
-        : "Physical SOS saved safely on this phone until internet returns.",
+        : "Offline. Keep this page open and use another emergency channel.",
     });
     const body: Record<string, unknown> = { ...sos };
-    if (this.latestValidReading) body.reading = this.latestValidReading;
+    if (
+      this.latestValidReading &&
+      Date.now() - Date.parse(this.latestValidReading.capturedAt) < 30000
+    )
+      body.reading = this.latestValidReading;
 
-    const position = await this.locationForSos();
+    const position = this.latestLocation;
     body.location = position
       ? {
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
           accuracyMeters: position.coords.accuracy,
-          ...(position.coords.altitude == null
-            ? {}
-            : { altitude: position.coords.altitude }),
+          ...(position.coords.altitude == null ? {} : { altitude: position.coords.altitude }),
           capturedAt: new Date(position.timestamp).toISOString(),
         }
       : null;
 
     enqueue({
+      owner: this.identity?.trekkerId,
       id: sos.eventId,
       kind: "sos",
       path: "/api/trekker/device/sos",
@@ -1507,9 +1441,7 @@ export class TrekkerBleBridge {
     void this.captureLocation(false);
     this.locationTimer = window.setInterval(() => {
       if (this.latestLocation) {
-        this.handlers.onLocation(
-          gpsSnapshot(this.latestLocation, this.locationStaleMs),
-        );
+        this.handlers.onLocation(gpsSnapshot(this.latestLocation, this.locationStaleMs));
       }
       if (this.gpsStatus !== "denied") void this.captureLocation(false);
     }, LOCATION_REFRESH_MS);
@@ -1523,9 +1455,7 @@ export class TrekkerBleBridge {
     }
     this.gpsStatus = "requesting";
     this.handlers.onLocation({
-      ...(this.latestLocation
-        ? gpsSnapshot(this.latestLocation, this.locationStaleMs)
-        : {}),
+      ...(this.latestLocation ? gpsSnapshot(this.latestLocation, this.locationStaleMs) : {}),
       status: "requesting",
     });
     try {
@@ -1533,12 +1463,10 @@ export class TrekkerBleBridge {
       this.latestLocation = position;
       this.gpsStatus = "available";
       this.handlers.onLocation(gpsSnapshot(position, this.locationStaleMs));
-      if (
-        this.identity &&
-        Date.now() - this.latestLocationPersistedAt >= LOCATION_PERSIST_MS
-      ) {
+      if (this.identity && Date.now() - this.latestLocationPersistedAt >= LOCATION_PERSIST_MS) {
         const body = locationBody(this.identity.deviceId, position);
         enqueue({
+          owner: this.identity?.trekkerId,
           id: `${this.identity.deviceId}-location-${position.timestamp}`,
           kind: "location",
           path: "/api/trekker/device/location",
@@ -1558,33 +1486,41 @@ export class TrekkerBleBridge {
         Number((error as { code?: unknown }).code) === 1;
       this.gpsStatus = denied ? "denied" : "unavailable";
       this.handlers.onLocation({
-        ...(this.latestLocation
-          ? gpsSnapshot(this.latestLocation, this.locationStaleMs)
-          : {}),
+        ...(this.latestLocation ? gpsSnapshot(this.latestLocation, this.locationStaleMs) : {}),
         status: this.gpsStatus,
       });
       return null;
     }
   }
 
-  private async locationForSos() {
-    const refreshed = await this.captureLocation(true);
-    return refreshed ?? this.latestLocation;
-  }
-
+  private flushAgain = false;
   private async flushQueue() {
     if (!navigator.onLine) return;
-    if (this.flushPromise) return this.flushPromise;
+    if (this.flushPromise) {
+      this.flushAgain = true;
+      return this.flushPromise;
+    }
     this.flushPromise = this.performFlush();
     try {
       await this.flushPromise;
     } finally {
       this.flushPromise = null;
+      if (this.flushAgain) {
+        this.flushAgain = false;
+        void this.flushQueue();
+      }
     }
   }
 
   private async performFlush() {
     for (const item of prioritizeBridgeQueue(readQueue())) {
+      if (
+        !this.identity ||
+        item.body.deviceId !== this.identity.deviceId ||
+        (item.owner && item.owner !== this.identity.trekkerId) ||
+        (item.body.trekkerId && item.body.trekkerId !== this.identity.trekkerId)
+      )
+        continue;
       try {
         const data = await sendQueued(item);
         bleDiagnostic("backend_persistence", {
@@ -1608,7 +1544,7 @@ export class TrekkerBleBridge {
             status: "confirmed",
             message: data.duplicate
               ? "This SOS was already recorded; no duplicate alert was sent."
-              : "SOS recorded and the responder workflow was started.",
+              : "Server received SOS. Check delivery status. Rescue is not confirmed.",
             trackingId: data.event?.id,
             notificationStatus: data.event?.notificationStatus ?? "pending",
             duplicate: data.duplicate,

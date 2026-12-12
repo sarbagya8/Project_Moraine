@@ -17,18 +17,8 @@ export const SESSION_COOKIE = SESSION_COOKIE_NAME;
 
 export type PortalSession = SignedSession;
 
-export function createSessionToken(
-  role: PortalSession["role"],
-  subject: string,
-  now = Date.now(),
-) {
-  return signSession(
-    role,
-    subject,
-    env.sessionSecret,
-    env.sessionMaxAgeSeconds,
-    now,
-  );
+export function createSessionToken(role: PortalSession["role"], subject: string, now = Date.now()) {
+  return signSession(role, subject, env.sessionSecret, env.sessionMaxAgeSeconds, now);
 }
 
 export function readSessionToken(
@@ -42,7 +32,13 @@ function cookieValue(request: Request) {
   const header = request.headers.get("cookie") || "";
   for (const part of header.split(";")) {
     const [name, ...valueParts] = part.trim().split("=");
-    if (name === SESSION_COOKIE) return decodeURIComponent(valueParts.join("="));
+    if (name === SESSION_COOKIE) {
+      try {
+        return decodeURIComponent(valueParts.join("="));
+      } catch {
+        return undefined;
+      }
+    }
   }
   return undefined;
 }

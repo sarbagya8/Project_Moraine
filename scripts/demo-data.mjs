@@ -9,7 +9,12 @@ export const DEMO_IDS = Object.freeze({
   activeAttempt: "00000000-0000-4000-8000-000000000202",
 });
 
-export const DEMO_PAIRING_CODE = "ARGUS123";
+export function demoPairingCode(sessionSecret) {
+  return createHmac("sha256", sessionSecret)
+    .update("moraine/demo/pairing/v1")
+    .digest("hex")
+    .slice(0, 12);
+}
 
 const READING_IDS = Array.from(
   { length: 8 },
@@ -117,10 +122,10 @@ export function buildDemoData({
   const rows = {
     trekker: {
       id: DEMO_IDS.trekker,
-      name: "Sarbagya Acharya",
-      mobile_number: "+9779860582174",
-      emergency_contact: "+9779860582174",
-      guide_mobile: "+9779860582174",
+      name: "Mira Sample",
+      mobile_number: null,
+      emergency_contact: null,
+      guide_mobile: null,
       route_name: "Mardi Himal Trek",
       blood_group: "O+",
       medical_notes: "Demo record only. Sensor readings are not a medical diagnosis.",
@@ -130,7 +135,7 @@ export function buildDemoData({
       id: DEMO_IDS.device,
       trekker_id: DEMO_IDS.trekker,
       pairing_code_hash: createHmac("sha256", sessionSecret)
-        .update(DEMO_PAIRING_CODE)
+        .update(demoPairingCode(sessionSecret))
         .digest("hex"),
       is_active: true,
       last_seen_at: minutesBefore(now, 1),
@@ -150,7 +155,7 @@ export function buildDemoData({
     resolvedAttempt: {
       id: DEMO_IDS.resolvedAttempt,
       sos_event_id: DEMO_IDS.resolvedSos,
-      phone_number: "9779860582174",
+      phone_number: "demo",
       provider: "demo",
       status: "simulated",
       message: "MORAINE demo notification. No Meta request was made.",

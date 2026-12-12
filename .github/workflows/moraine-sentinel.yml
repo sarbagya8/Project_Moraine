@@ -1,0 +1,54 @@
+name: MORAINE Sentinel
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: moraine-sentinel
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+jobs:
+  review:
+    if: github.repository == 'sarbagya8/Project_Moraine' && github.ref == 'refs/heads/main' && vars.MORAINE_SENTINEL_ENABLED != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Authenticate this workflow
+        id: identity
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const token = await core.getIDToken('https://project-moraine.vercel.app/api/sentinel')
+            core.setSecret(token)
+            core.setOutput('token', token)
+      - name: Review MORAINE
+        id: check
+        env:
+          MONITOR_BASE_URL: ${{ secrets.MONITOR_BASE_URL || 'https://project-moraine.vercel.app' }}
+          MONITOR_EMAIL: ${{ secrets.MONITOR_EMAIL }}
+          MONITOR_PASSWORD: ${{ secrets.MONITOR_PASSWORD }}
+          MONITOR_TOKEN: ${{ secrets.MONITOR_TOKEN || steps.identity.outputs.token }}
+          MONITOR_DAILY: ${{ vars.MONITOR_DAILY }}
+        run: node scripts/sentinel.mjs
+      - name: Publish outage or recovery outside Supabase
+        if: always() && (failure() || steps.check.outputs.review != '')
+        uses: actions/github-script@v8
+        env:
+          STATE: ${{ steps.check.outputs.state }}
+          KIND: ${{ steps.check.outputs.review }}
+        with:
+          script: |
+            const updateIncident = require("./scripts/sentinel-incident.cjs")
+            await updateIncident({github, context})

@@ -5,19 +5,19 @@ import { BrandLogo } from "@/components/shared/brand-logo";
 const steps = [
   {
     title: "Apply the database migration",
-    body: "Run migrations 001 through 016 in numeric order. Existing projects can apply the idempotent migrations without resetting data.",
+    body: "Run migrations 001 through 021 in numeric order. Apply only missing migrations after a backup.",
   },
   {
     title: "Set server environment variables",
-    body: "Add Supabase, API keys, the public app URL, and Meta WhatsApp credentials in .env.local and the deployment dashboard.",
+    body: "Configure Supabase, access keys, responder sign-in and the public HTTPS address. Web Push uses the server session secret.",
   },
   {
     title: "Keep physical runs real",
     body: "Use DEMO_MODE=false while checking the ESP32, dashboards, GPS, SOS duplicate protection, response briefs, and persistence.",
   },
   {
-    title: "Verify WhatsApp safely",
-    body: "Use the fixed-recipient hello_world smoke test, then configure the approved MORAINE SOS template. Never mark failed attempts as sent.",
+    title: "Try a private notification",
+    body: "Open Responder Settings, turn on alerts and send a test to your own browser. This creates no SOS case.",
   },
 ];
 
@@ -44,14 +44,12 @@ export default function SetupPage() {
         </nav>
 
         <header className="mt-8 overflow-hidden rounded-[2rem] bg-slate-950 p-6 text-white shadow-xl sm:p-9">
-          <p className="text-xs font-black tracking-[0.18em] text-teal-300">
-            SETUP AND CONNECTION
-          </p>
+          <p className="text-xs font-black tracking-[0.18em] text-teal-300">SETUP AND CONNECTION</p>
           <h1 className="mt-3 max-w-4xl text-4xl font-black tracking-tight sm:text-5xl">
             Connect, verify, and field-test MORAINE safely.
           </h1>
           <p className="mt-4 max-w-3xl text-base leading-7 text-slate-300">
-            This page checks server readiness and provides a fixed-recipient WhatsApp smoke test. It never displays stored secrets or claims delivery before a verified webhook.
+            Check database access, device connections and browser alerts before heading out.
           </p>
         </header>
 
@@ -75,7 +73,8 @@ export default function SetupPage() {
         <SetupConsole />
 
         <p className="mt-8 rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-500">
-          MORAINE is an emergency-support prototype. Keep a charged phone, local emergency contacts, and a manual communication method available during every field test.
+          MORAINE is an emergency-support prototype. Keep a charged phone, local emergency contacts,
+          and a manual communication method available during every field test.
         </p>
       </div>
     </main>

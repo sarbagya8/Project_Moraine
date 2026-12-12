@@ -1,4 +1,4 @@
-import { success } from "@/lib/api-response";
+import { success, failure } from "@/lib/api-response";
 import { SAFETY_DISCLAIMER } from "@/lib/disclaimer";
 import { env } from "@/lib/env";
 import { isHardwareMigrationError } from "@/lib/database-error";
@@ -16,22 +16,32 @@ async function databaseProbe() {
 
   try {
     const db = getSupabaseServer();
-    const baseline = await Promise.race([
-      db.from("trekkers").select("id", { head: true, count: "exact" }).limit(1),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("DATABASE_PROBE_TIMEOUT")), 8_000),
-      ),
-    ]);
+    const signal = AbortSignal.timeout(7500);
+    const baseline = await db
+      .from("trekkers")
+      .select("id", { head: true })
+      .limit(1)
+      .abortSignal(signal);
     if (baseline.error) {
       return { status: "unavailable" as const, hardwareSchemaReady: false };
     }
 
-    const hardware = await db
-      .from("devices")
-      .select("firmware_version")
-      .limit(1);
+    const [hardware, pushDevices, pushReports] = await Promise.all([
+      db.from("devices").select("firmware_version").limit(0).abortSignal(signal),
+      db
+        .from("responder_push_subscriptions")
+        .select("id", { head: true })
+        .limit(0)
+        .abortSignal(signal),
+      db
+        .from("responder_push_reports")
+        .select("sos_event_id", { head: true })
+        .limit(0)
+        .abortSignal(signal),
+    ]);
+    const pushReady = !pushDevices.error && !pushReports.error;
     if (!hardware.error) {
-      return { status: "reachable" as const, hardwareSchemaReady: true };
+      return { status: "reachable" as const, hardwareSchemaReady: true, pushReady };
     }
     if (isHardwareMigrationError(hardware.error)) {
       return { status: "reachable" as const, hardwareSchemaReady: false };
@@ -44,6 +54,7 @@ async function databaseProbe() {
 
 export const GET = withRequestContext("/api/health", async (request) => {
   const rateLimit = checkRateLimit(request, "health", 60, 60_000);
+  if (!rateLimit.allowed) return failure("RATE_LIMITED", "Retry shortly.", 429);
   const deep = new URL(request.url).searchParams.get("deep") === "true";
   const database = deep
     ? await databaseProbe()
@@ -57,6 +68,10 @@ export const GET = withRequestContext("/api/health", async (request) => {
     hardwareSchemaReady: database.hardwareSchemaReady,
     deviceAuthConfigured: env.deviceApiKeyConfigured,
     adminAuthConfigured: env.administrativeAuthConfigured,
+    pushConfigured:
+      env.portalAuthConfigured &&
+      (deep ? "pushReady" in database && database.pushReady : env.databaseConfigured),
+    whatsappEnabled: env.whatsappNotificationsEnabled,
     notificationConfigured: env.whatsappConfigured,
     providerStatus: env.demoMode
       ? "simulated"
@@ -64,7 +79,7 @@ export const GET = withRequestContext("/api/health", async (request) => {
         ? "configured"
         : "not_configured",
     webhookConfigured: env.whatsappWebhookConfigured,
-    mapping: "Leaflet with OpenStreetMap tiles",
+    mapping: "OpenStreetMap, OpenTopoMap and Terrain Tiles",
     demoMode: env.demoMode,
     rateLimitRemaining: rateLimit.remaining,
     timestamp: new Date().toISOString(),

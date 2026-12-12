@@ -8,12 +8,20 @@ import { BrandLogo } from "@/components/shared/brand-logo";
 export default function ResetPasswordPage() {
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState("");
-  const [error, setError] = useState(() => process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ? "" : "Password reset is not configured.");
+  const [error, setError] = useState(() =>
+    process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+      ? ""
+      : "Password reset is not configured.",
+  );
   const [pending, setPending] = useState(false);
   const client = useMemo(() => {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    return url && key ? createClient(url, key) : null;
+    return url && key
+      ? createClient(url, key, {
+          auth: { persistSession: false, detectSessionInUrl: false, autoRefreshToken: false },
+        })
+      : null;
   }, []);
 
   useEffect(() => {
@@ -27,9 +35,15 @@ export default function ResetPasswordPage() {
         setError("This password reset link is invalid or expired.");
         return;
       }
-      const { error: sessionError } = await authClient.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+      const { error: sessionError } = await authClient.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken,
+      });
       if (sessionError) setError("This password reset link is invalid or expired.");
-      else setReady(true);
+      else {
+        window.history.replaceState({}, "", window.location.pathname);
+        setReady(true);
+      }
     }
     void establishRecoverySession();
   }, [client]);
@@ -60,14 +74,32 @@ export default function ResetPasswordPage() {
         </div>
         <p className="eyebrow">Trekker portal</p>
         <h1>Choose a new password</h1>
-        {error ? <p className="form-error" role="alert">{error}</p> : null}
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
         {message ? <p className="form-message">{message}</p> : null}
         {ready ? (
           <form action={(form) => void updatePassword(form)}>
             <label htmlFor="password">New password</label>
-            <input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required />
+            <input
+              id="password"
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              minLength={8}
+              required
+            />
             <label htmlFor="confirmPassword">Confirm password</label>
-            <input id="confirmPassword" name="confirmPassword" type="password" autoComplete="new-password" minLength={8} required />
+            <input
+              id="confirmPassword"
+              name="confirmPassword"
+              type="password"
+              autoComplete="new-password"
+              minLength={8}
+              required
+            />
             <button className="primary-button" disabled={pending}>
               {pending ? "Updating…" : "Update password"}
             </button>

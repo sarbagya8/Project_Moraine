@@ -1,3 +1,5 @@
+import type { PushReport } from "./delivery";
+
 export type ApiEnvelope<T> = {
   success: boolean;
   data?: T;
@@ -15,10 +17,7 @@ export class PortalApiError extends Error {
   }
 }
 
-export async function portalRequest<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+export async function portalRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -34,11 +33,7 @@ export async function portalRequest<T>(
     if (error instanceof DOMException && error.name === "AbortError") {
       throw new PortalApiError("The request was cancelled.", 0, "REQUEST_ABORTED");
     }
-    throw new PortalApiError(
-      "The MORAINE server could not be reached.",
-      0,
-      "NETWORK_ERROR",
-    );
+    throw new PortalApiError("The MORAINE server could not be reached.", 0, "NETWORK_ERROR");
   }
 
   const json = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
@@ -148,6 +143,7 @@ export type PortalEmergency = {
   sensorState: string | null;
   status: "active" | "new" | "acknowledged" | "in_progress" | "resolved" | "cancelled";
   notificationStatus: string;
+  push?: PushReport | null;
   severityScore: number | null;
   severityLabel: string | null;
   severityDataStatus: string | null;
@@ -203,9 +199,9 @@ export function operationalPriority(input: {
     level = "high";
     reasons.push("SOS activated");
   }
-  if (input.fallDetected) {
+  if (input.fallDetected && !input.readingIsStale) {
     level = "high";
-    reasons.push("fall detected");
+    reasons.push("device fall flag");
   }
   if (["active", "new"].includes(input.status)) {
     if (level === "low") level = "medium";
@@ -236,7 +232,12 @@ export type AuthorityOverview = {
   generatedAt: string;
   hardwareSchemaReady: boolean;
   healthProfileSchemaReady: boolean;
-  freshness: { locationSeconds: number; readingSeconds: number; deviceOnlineSeconds: number; deviceOfflineSeconds: number };
+  freshness: {
+    locationSeconds: number;
+    readingSeconds: number;
+    deviceOnlineSeconds: number;
+    deviceOfflineSeconds: number;
+  };
   trekkers: PortalTrekker[];
   devices: PortalDevice[];
   emergencies: PortalEmergency[];
@@ -247,8 +248,35 @@ export type TrekkerOverview = {
   generatedAt: string;
   hardwareSchemaReady: boolean;
   healthProfileSchemaReady: boolean;
-  freshness: { locationSeconds: number; readingSeconds: number; deviceOnlineSeconds: number; deviceOfflineSeconds: number };
-  trekker: { id: string; email?: string | null; name: string; route: string | null; dateOfBirth?: string | null; mobileNumber?: string | null; address?: string | null; bloodGroup?: string | null; allergies?: string | null; knownConditions?: string | null; currentMedications?: string | null; emergencyContactName?: string | null; emergencyContactPhone?: string | null; emergencyContactRelationship?: string | null; secondaryEmergencyContactName?: string | null; secondaryEmergencyContactPhone?: string | null; preferredLanguage?: string | null; emergencyContact?: string | null; healthNotes?: string | null; emergencyNotes?: string | null };
+  freshness: {
+    sosCooldownSeconds?: number;
+    locationSeconds: number;
+    readingSeconds: number;
+    deviceOnlineSeconds: number;
+    deviceOfflineSeconds: number;
+  };
+  trekker: {
+    id: string;
+    email?: string | null;
+    name: string;
+    route: string | null;
+    dateOfBirth?: string | null;
+    mobileNumber?: string | null;
+    address?: string | null;
+    bloodGroup?: string | null;
+    allergies?: string | null;
+    knownConditions?: string | null;
+    currentMedications?: string | null;
+    emergencyContactName?: string | null;
+    emergencyContactPhone?: string | null;
+    emergencyContactRelationship?: string | null;
+    secondaryEmergencyContactName?: string | null;
+    secondaryEmergencyContactPhone?: string | null;
+    preferredLanguage?: string | null;
+    emergencyContact?: string | null;
+    healthNotes?: string | null;
+    emergencyNotes?: string | null;
+  };
   device: PortalDevice | null;
   latestLocation: PortalLocation | null;
   routeCoordinates: Array<{
@@ -270,6 +298,13 @@ export type TrekkerOverview = {
   emergencies: TrekkerEmergency[];
 };
 
-export function idempotencyHeaders(key = crypto.randomUUID()) {
+export function submissionId() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) =>
+    v.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+export function idempotencyHeaders(key = submissionId()) {
   return { "x-idempotency-key": key };
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { PassportShare } from "./passport-share";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import { useCallback, useEffect, useState } from "react";
@@ -27,7 +28,7 @@ export function RescueView({ sosId }: RescueViewProps) {
   const loadRecord = useCallback(
     async (signal?: AbortSignal) => {
       try {
-        const response = await fetch(`/api/rescue/${encodeURIComponent(sosId)}?view=limited`, {
+        const response = await fetch(`/api/rescue/${encodeURIComponent(sosId)}`, {
           cache: "no-store",
           signal,
           credentials: "include",
@@ -58,11 +59,10 @@ export function RescueView({ sosId }: RescueViewProps) {
       0,
     );
     const controller = new AbortController();
-    const initialLoad = window.setTimeout(
-      () => void loadRecord(controller.signal),
-      0,
-    );
-    const timer = window.setInterval(() => void loadRecord(), 20_000);
+    const initialLoad = window.setTimeout(() => void loadRecord(controller.signal), 0);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadRecord(controller.signal);
+    }, 20_000);
 
     return () => {
       controller.abort();
@@ -118,11 +118,18 @@ export function RescueView({ sosId }: RescueViewProps) {
 
   const { sos } = record;
   const sensor = sos.latestSensorReading;
-  const priority = operationalPriority({ source: sos.source, status: sos.status, symptomSeverity: sos.symptomSeverity, readingIsStale: sensor?.isStale ?? true, locationIsStale: sos.locationIsStale });
+  const priority = operationalPriority({
+    source: sos.source,
+    status: sos.status,
+    symptomSeverity: sos.symptomSeverity,
+    readingIsStale: sensor?.isStale ?? true,
+    locationIsStale: sos.locationIsStale,
+  });
   const locationDetail = sos.locationCapturedAt
-    ? `${formatAge(sos.locationAgeSeconds || 0)} · ±${Math.round(
-        sos.locationAccuracy || 0,
-      )} m`
+    ? formatAge(sos.locationAgeSeconds ?? 0) +
+      (sos.locationAccuracy == null
+        ? " · Accuracy unavailable"
+        : " · ±" + Math.round(sos.locationAccuracy) + " m")
     : "No location recorded";
 
   return (
@@ -150,19 +157,16 @@ export function RescueView({ sosId }: RescueViewProps) {
         <div>
           <p
             className={`mb-2 inline-flex rounded-full px-3 py-1 text-xs font-black tracking-wide ${
-              isDemo
-                ? "bg-amber-100 text-amber-900"
-                : "bg-red-100 text-red-800"
+              isDemo ? "bg-amber-100 text-amber-900" : "bg-red-100 text-red-800"
             }`}
           >
-            {isDemo ? "DEMO CASE" : "LIMITED EMERGENCY RESPONSE BRIEF"}
+            {isDemo ? "DEMO CASE" : "PRIVATE RESCUE PASSPORT"}
           </p>
           <h1 className="text-3xl font-black tracking-tight text-slate-950 sm:text-4xl">
             {sos.trekkerName}
           </h1>
           <p className="mt-1 text-slate-600">
-            Emergency case activated{" "}
-            {new Date(sos.activatedAt).toLocaleString()}
+            Emergency case activated {new Date(sos.activatedAt).toLocaleString()}
           </p>
           <p className="mt-3 font-mono text-xs text-slate-500">ID: {sos.id}</p>
         </div>
@@ -173,9 +177,14 @@ export function RescueView({ sosId }: RescueViewProps) {
           </p>
         </div>
       </header>
+      <PassportShare id={sosId} />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatusCard label="SOS status" value={sos.status} tone="red" />
+        <StatusCard
+          label="SOS status"
+          value={sos.status}
+          tone={["cancelled", "resolved"].includes(sos.status) ? "slate" : "red"}
+        />
         <StatusCard
           label="Operational Priority"
           value={priority.level}
@@ -212,21 +221,39 @@ export function RescueView({ sosId }: RescueViewProps) {
             </div>
             <div>
               <dt className="font-bold text-slate-500">Medical notes</dt>
+              <dd className="mt-1 text-slate-700">{sos.medicalNotes || "No notes provided."}</dd>
+            </div>
+            <div>
+              <dt className="font-bold text-slate-500">Date of birth</dt>
+              <dd className="mt-1 text-slate-700">{sos.dateOfBirth || "Not provided"}</dd>
+            </div>
+            <div>
+              <dt className="font-bold text-slate-500">Allergies</dt>
+              <dd className="mt-1 text-slate-700">{sos.allergies || "Not provided"}</dd>
+            </div>
+            <div>
+              <dt className="font-bold text-slate-500">Known conditions</dt>
+              <dd className="mt-1 text-slate-700">{sos.knownConditions || "Not provided"}</dd>
+            </div>
+            <div>
+              <dt className="font-bold text-slate-500">Current medications</dt>
+              <dd className="mt-1 text-slate-700">{sos.currentMedications || "Not provided"}</dd>
+            </div>
+            <div>
+              <dt className="font-bold text-slate-500">Emergency contact</dt>
               <dd className="mt-1 text-slate-700">
-                {sos.medicalNotes || "No notes provided."}
+                {[sos.emergencyContactName, sos.emergencyContactPhone]
+                  .filter(Boolean)
+                  .join(" · ") || "Not provided"}
               </dd>
             </div>
-            <div><dt className="font-bold text-slate-500">Date of birth</dt><dd className="mt-1 text-slate-700">{sos.dateOfBirth || "Not provided"}</dd></div>
-            <div><dt className="font-bold text-slate-500">Allergies</dt><dd className="mt-1 text-slate-700">{sos.allergies || "Not provided"}</dd></div>
-            <div><dt className="font-bold text-slate-500">Known conditions</dt><dd className="mt-1 text-slate-700">{sos.knownConditions || "Not provided"}</dd></div>
-            <div><dt className="font-bold text-slate-500">Current medications</dt><dd className="mt-1 text-slate-700">{sos.currentMedications || "Not provided"}</dd></div>
-            <div><dt className="font-bold text-slate-500">Emergency contact</dt><dd className="mt-1 text-slate-700">{[sos.emergencyContactName, sos.emergencyContactPhone].filter(Boolean).join(" · ") || "Not provided"}</dd></div>
-            <div><dt className="font-bold text-slate-500">Emergency notes</dt><dd className="mt-1 text-slate-700">{sos.emergencyNotes || "Not provided"}</dd></div>
+            <div>
+              <dt className="font-bold text-slate-500">Emergency notes</dt>
+              <dd className="mt-1 text-slate-700">{sos.emergencyNotes || "Not provided"}</dd>
+            </div>
             <div>
               <dt className="font-bold text-slate-500">Latest symptom notes</dt>
-              <dd className="mt-1 text-slate-700">
-                {sos.symptomNotes || "No notes provided."}
-              </dd>
+              <dd className="mt-1 text-slate-700">{sos.symptomNotes || "No notes provided."}</dd>
             </div>
             {sos.mapUrl ? (
               <div>
@@ -263,9 +290,7 @@ export function RescueView({ sosId }: RescueViewProps) {
       <section>
         <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h2 className="text-2xl font-black text-slate-950">
-              Recent device trend
-            </h2>
+            <h2 className="text-2xl font-black text-slate-950">Recent device trend</h2>
             <p className="text-sm text-slate-600">
               Latest available device readings; missing values remain unavailable.
             </p>

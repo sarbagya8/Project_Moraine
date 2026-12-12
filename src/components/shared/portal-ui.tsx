@@ -12,12 +12,33 @@ export function StatusBadge({
     tone ||
     (["new", "critical", "failed", "offline"].includes(value.toLowerCase())
       ? "red"
-      : ["acknowledged", "in progress", "in_progress", "stale", "pending", "high", "medium"].includes(value.toLowerCase())
+      : [
+            "acknowledged",
+            "in progress",
+            "in_progress",
+            "stale",
+            "pending",
+            "high",
+            "medium",
+          ].includes(value.toLowerCase())
         ? "amber"
-        : ["active", "resolved", "delivered", "read", "online", "live", "recent", "connected", "synced", "sent"].includes(value.toLowerCase())
+        : [
+              "resolved",
+              "delivered",
+              "read",
+              "online",
+              "live",
+              "recent",
+              "connected",
+              "synced",
+            ].includes(value.toLowerCase())
           ? "green"
           : "sage");
-  return <span className={`status-badge status-${inferred}`}>{value.replaceAll("_", " ")}</span>;
+  return (
+    <span className={`status-badge status-${inferred}`}>
+      {value === "not_configured" ? "Off" : value.replaceAll("_", " ")}
+    </span>
+  );
 }
 
 export const DataCard = memo(function DataCard({
@@ -40,13 +61,7 @@ export const DataCard = memo(function DataCard({
   );
 });
 
-export function EmptyState({
-  title,
-  detail,
-}: {
-  title: string;
-  detail?: string;
-}) {
+export function EmptyState({ title, detail }: { title: string; detail?: string }) {
   return (
     <div className="empty-state">
       <strong>{title}</strong>
@@ -55,13 +70,7 @@ export function EmptyState({
   );
 }
 
-export function ErrorState({
-  message,
-  retry,
-}: {
-  message: string;
-  retry?: () => void;
-}) {
+export function ErrorState({ message, retry }: { message: string; retry?: () => void }) {
   return (
     <div className="error-state" role="alert">
       <strong>Could not load this information</strong>
@@ -74,9 +83,7 @@ export function ErrorState({
 export function LoadingState({ label = "Loading information" }: { label?: string }) {
   return (
     <div className="loading-state" aria-label={label}>
-      <span />
-      <span />
-      <span />
+      <strong role="status">{label}…</strong>
     </div>
   );
 }
@@ -121,10 +128,14 @@ export function formatTime(value: string | null | undefined) {
 export function relativeAge(value: string | null | undefined) {
   if (!value) return "No update received";
   const seconds = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 1_000));
-  if (seconds < 60) return `${seconds} seconds ago`;
-  if (seconds < 3_600) return `${Math.floor(seconds / 60)} minutes ago`;
-  if (seconds < 86_400) return `${Math.floor(seconds / 3_600)} hours ago`;
-  return `${Math.floor(seconds / 86_400)} days ago`;
+  if (!Number.isFinite(seconds)) return "Time unavailable";
+  return seconds < 60
+    ? seconds + "s ago"
+    : seconds < 3600
+      ? Math.floor(seconds / 60) + " min ago"
+      : seconds < 86400
+        ? Math.floor(seconds / 3600) + "h ago"
+        : Math.floor(seconds / 86400) + "d ago";
 }
 
 export function displayUserId(value: string) {
@@ -136,5 +147,5 @@ export function displayUserId(value: string) {
 export function displayDeviceId(value?: string | null) {
   if (!value) return "Unassigned";
   if (value === "ARGUS-ESP32-DEMO-01") return "MORAINE Safety Device 01";
-  return value.startsWith("ARGUS-") ? "MORAINE Safety Device" : value;
+  return value;
 }
