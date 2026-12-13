@@ -37,7 +37,7 @@ export default function ReliefView({
   const host = useRef<HTMLDivElement>(null);
   const labels = useRef<HTMLDivElement>(null);
   const scene = useRef<ReturnType<typeof makeScene> | null>(null);
-  const [error, fail] = useState(false);
+  const [error, fail] = useState("");
   const [ready, setReady] = useState("");
   const { latitude, longitude } = center;
   const [origin] = useState({ latitude, longitude });
@@ -49,15 +49,23 @@ export default function ReliefView({
   useEffect(() => {
     const controller = new AbortController();
     const lost = () => {
-      if (!controller.signal.aborted) fail(true);
+      if (!controller.signal.aborted)
+        fail("This browser couldn’t draw the terrain. Try reopening the map.");
     };
     terrainPatch(origin.latitude, origin.longitude, controller.signal)
       .then((patch) => {
         if (controller.signal.aborted || !host.current || !labels.current) return;
-        scene.current = makeScene(host.current, labels.current, patch, lost);
-        setReady(patch.source + " · " + ((patch.frame.scale * 240) / 1000).toFixed(1) + " km");
+        try {
+          scene.current = makeScene(host.current, labels.current, patch, lost);
+          setReady(patch.source + " · " + ((patch.frame.scale * 240) / 1000).toFixed(1) + " km");
+        } catch {
+          lost();
+        }
       })
-      .catch(lost);
+      .catch(() => {
+        if (!controller.signal.aborted)
+          fail("Couldn’t load elevation data. Check your connection and try again.");
+      });
     return () => {
       controller.abort();
       scene.current?.dispose();
@@ -100,7 +108,7 @@ export default function ReliefView({
         {visible.map((point, i) => (
           <button
             key={point.id}
-            hidden={error || !ready}
+            hidden={!!error || !ready}
             aria-label={point.label}
             className={"relief-pin " + (point.status || "normal") + (i === 0 ? " primary" : "")}
             onClick={() => (i === 0 ? turn("reset") : onSelect?.(point.id))}
@@ -112,11 +120,11 @@ export default function ReliefView({
       {error ? (
         <div className="relief-status" role="alert">
           <b>3D terrain unavailable</b>
-          <span>Check the connection and WebGL support.</span>
+          <span>{error}</span>
           <div>
             <button
               onClick={() => {
-                fail(false);
+                fail("");
                 setReady("");
                 reload((i) => i + 1);
               }}

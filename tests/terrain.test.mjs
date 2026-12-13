@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createJiti } from "jiti";
+import { decode, encode } from "fast-png";
 import {
+  backupStep,
+  backupZoom,
+  gridPixel,
+  terrainTileBounds,
   terrainFrame,
   worldPixel,
   groundCoordinates,
@@ -13,6 +20,75 @@ import {
   decodeTrail,
   distanceKm,
 } from "../src/lib/terrain.ts";
+
+const jiti = createJiti(import.meta.url, { alias: { "@": resolve("src") } });
+const { terrainPatch, elevationGrid } = jiti("../src/components/shared/elevation.ts");
+
+test("every Nepal frame has server and bundled tile coverage, including its outer edges", () => {
+  const bounds = terrainTileBounds(1);
+  assert.deepEqual(bounds, { west: 2957, east: 3054, north: 1681, south: 1738 });
+  const { west, east, north, south } = terrainTileBounds(backupStep);
+  for (let x = west; x <= east; x++)
+    for (let y = north; y <= south; y++) {
+      const bytes = readFileSync(`public/relief/${backupZoom}/${x}/${y}.png`);
+      const tile = decode(bytes, { checkCrc: true });
+      assert.deepEqual([tile.width, tile.height, tile.channels, tile.depth], [256, 256, 3, 8]);
+    }
+  assert.equal(gridPixel(3.5, backupStep), 0);
+});
+
+test("one lost neighbour falls back to a continuous measured grid, then retries full detail", async (t) => {
+  const calls = [];
+  const rgb = new Uint8Array(256 * 256 * 3);
+  for (let i = 0; i < rgb.length; i += 3) rgb.set([162, 18, 192], i);
+  const png = encode({ width: 256, height: 256, channels: 3, data: rgb });
+  let failed = true;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    calls.push(url);
+    if (url.startsWith("/relief/")) return new Response(readFileSync("public" + url));
+    if (failed && url === "/terrain/3036/1715") return new Response(null, { status: 502 });
+    return new Response(png, { headers: { "X-Elevation-Source": "SRTM" } });
+  });
+  const signal = new AbortController().signal;
+  const everest = () => terrainPatch(27.988061, 86.92521, signal);
+  const low = await everest();
+  assert.match(low.source, /coarse grid/);
+  assert.ok(low.heights.every(Number.isFinite));
+  const peak = low.heights[radius * side + radius];
+  assert.ok(peak > 8400 && peak < 8800);
+  assert.ok(Math.min(...low.heights) < peak - 1000);
+  failed = false;
+  const [full, readout] = await Promise.all([
+    everest(),
+    elevationGrid(3037 * 256 + 4, 1716 * 256 + 20, 1, 1, signal),
+  ]);
+  assert.equal(full.source, "NASA SRTM");
+  assert.ok(full.heights.every((h) => h === 8723));
+  assert.equal(readout.heights[0], 8723);
+  assert.equal(calls.filter((url) => url.startsWith("/terrain/")).length, 5);
+});
+
+test("a corrupt response uses bundled data across seams and corners, cancellation never starts a fallback", async (t) => {
+  const calls = t.mock.method(
+    globalThis,
+    "fetch",
+    async (url) =>
+      new Response(url.startsWith("/relief/") ? readFileSync("public" + url) : "broken png"),
+  );
+  await assert.rejects(terrainPatch(28, 85, AbortSignal.abort()), { name: "AbortError" });
+  assert.equal(calls.mock.callCount(), 0);
+  for (const coords of [
+    [26.25, 80],
+    [30.6, 88.4],
+    [26.25, 88.4],
+    [30.6, 80],
+    [28, 86.484375],
+  ]) {
+    const patch = await terrainPatch(...coords, new AbortController().signal);
+    assert.match(patch.source, /coarse grid/);
+    assert.ok(patch.heights.every(Number.isFinite));
+  }
+});
 
 test("Everest uses the Nepal SRTM tile and rejects points outside the coverage box", () => {
   assert.deepEqual(terrainTile(27.988061, 86.92521), { x: 3037, y: 1716, col: 4, row: 20 });

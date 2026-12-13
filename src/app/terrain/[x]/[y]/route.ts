@@ -1,10 +1,19 @@
 import { checkRateLimit } from "@/lib/rate-limit";
+import { terrainTileBounds } from "@/lib/terrain";
 
 type Context = { params: Promise<{ x: string; y: string }> };
+const bounds = terrainTileBounds(1);
 
 export async function GET(request: Request, { params }: Context) {
   const { x, y } = await params;
-  if (!/^\d{4}$/.test(x) || !/^\d{4}$/.test(y) || +x < 2958 || +x > 3053 || +y < 1682 || +y > 1738)
+  if (
+    !/^\d{4}$/.test(x) ||
+    !/^\d{4}$/.test(y) ||
+    +x < bounds.west ||
+    +x > bounds.east ||
+    +y < bounds.north ||
+    +y > bounds.south
+  )
     return new Response(null, { status: 404 });
   if (!checkRateLimit(request, "terrain", 60, 60000).allowed)
     return new Response(null, { status: 429 });

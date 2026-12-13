@@ -4,7 +4,8 @@ import { authorityAccessError, isSecretEqual } from "@/lib/api-auth";
 import { failure, success, readJson } from "@/lib/api-response";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { withRequestContext } from "@/lib/request-context";
-import { checkNames, overall, runReview, schedule } from "@/lib/sentinel";
+import { appOrigin } from "@/lib/app-origin";
+import { checkNames, overall, runReview, safeOrigin, schedule } from "@/lib/sentinel";
 import { databaseCheck, notificationCheck, saveReport } from "@/lib/sentinel-server";
 import { getSupabaseServer } from "@/lib/supabase/server";
 
@@ -65,11 +66,13 @@ export const GET = withRequestContext("/api/sentinel", async (request) => {
       "Monitoring history unavailable. Check Supabase and migration 019.",
       503,
     );
+  const alerts = await notificationCheck();
   return success({
     reports: history.data,
     lastSuccess: last.data?.created_at || null,
     next: schedule(Date.now()).next,
-    notifications: await notificationCheck(),
+    notifications: alerts.status,
+    notificationDetail: alerts.detail,
     configured: acceptsWorkflow() || (process.env.MONITOR_TOKEN?.length ?? 0) >= 32,
   });
 });
@@ -92,8 +95,14 @@ export const POST = withRequestContext("/api/sentinel", async (request) => {
   if (denied) return denied;
   if (!checkRateLimit(request, "sentinel", 2, 60000).allowed)
     return failure("RATE_LIMITED", "Please wait one minute.", 429);
-  const url = process.env.MONITOR_BASE_URL || process.env.NEXT_PUBLIC_APP_URL;
-  if (!url) return failure("NO_ORIGIN", "Set MONITOR_BASE_URL on the server.", 503);
+  const target = process.env.MONITOR_BASE_URL?.trim() || process.env.NEXT_PUBLIC_APP_URL?.trim();
+  let url: string;
+  try {
+    url = safeOrigin(appOrigin(target ? safeOrigin(target) : undefined));
+    if (!target && url === "http://localhost:3000") throw new Error("No monitor origin");
+  } catch {
+    return failure("NO_ORIGIN", "Set MONITOR_BASE_URL to the public site origin.", 503);
+  }
   const report = await runReview({
     url,
     email: process.env.MONITOR_EMAIL,

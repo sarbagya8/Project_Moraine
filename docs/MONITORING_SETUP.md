@@ -2,7 +2,9 @@
 
 The workflow runs on GitHub Actions after it reaches `main` in `sarbagya8/Project_Moraine`. The computer can then be off. The target is [Project Moraine](https://project-moraine.vercel.app). The public site, application routes and database migrations need to be in place before the first run.
 
-The notification check reads active enrollment and the five most recent Web Push reports on the server. The monitor receives only a status. No enrolled devices leaves this check unverified. Recent missing or incomplete acceptance can produce a warning. Demo mode stays unverified. Optional WhatsApp checks run only when both switches are enabled.
+The notification check reads active enrollment and the five most recent Web Push reports on the server. The monitor receives only a status. A missed or incomplete batch in the last 72 hours produces a warning even after a new browser enrolls. With no recent misses, zero enrolled devices leaves the check unverified. **System health** shows the current browser count and links to **Alert delivery** for enrollment and testing. Demo mode stays unverified. Optional WhatsApp checks run only when both switches are enabled.
+
+On production Vercel deployments, a missing or loopback public origin falls back to the platform's `VERCEL_PROJECT_PRODUCTION_URL`. Manual checks use the same fallback for a loopback target. Set the correct HTTPS origin explicitly. If the resolved application origin changes, enroll responder browsers again because the push keys are scoped to the origin.
 
 ## Setup
 

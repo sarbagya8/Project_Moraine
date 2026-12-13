@@ -5,6 +5,24 @@ import assert from "node:assert/strict";
 import { schedule, runReview, safeOrigin } from "../src/lib/sentinel.ts";
 import { historical } from "../src/lib/freshness.ts";
 import { deliveryMessage } from "../src/lib/delivery.ts";
+import { appOrigin } from "../src/lib/app-origin.ts";
+
+test("production checks use the platform domain when the app URL still points at development", (t) => {
+  const before = { ...process.env };
+  t.after(() => {
+    process.env = before;
+  });
+  process.env.VERCEL_ENV = "production";
+  process.env.VERCEL_PROJECT_PRODUCTION_URL = "project-moraine.vercel.app";
+  process.env.NEXT_PUBLIC_APP_URL = "http://localhost:3000";
+  assert.equal(appOrigin(), production);
+  assert.equal(appOrigin("http://127.0.0.1:3167"), production);
+  assert.equal(appOrigin(""), production);
+  assert.equal(appOrigin("https://custom.example.org/"), "https://custom.example.org");
+  process.env.VERCEL_ENV = "development";
+  assert.equal(appOrigin(), "http://localhost:3000");
+  assert.equal(appOrigin("http://127.0.0.1:3167"), "http://127.0.0.1:3167");
+});
 
 const setup = {
   url: "https://moraine.invalid",

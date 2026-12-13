@@ -1,50 +1,121 @@
-import { side, terrainFrame, terrainHeight } from "@/lib/terrain";
+import { decode } from "fast-png";
+import {
+  backupStep,
+  backupZoom,
+  gridPixel,
+  side,
+  terrainFrame,
+  terrainHeight,
+} from "@/lib/terrain";
 
-export async function elevationTile(x: number, y: number, signal: AbortSignal) {
-  const response = await fetch("/terrain/" + x + "/" + y, { signal });
+async function loadTile(url: string) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
   if (!response.ok) throw new Error("Elevation tile unavailable");
-  const source =
-    response.headers.get("X-Elevation-Source") === "SRTM" ? "NASA SRTM" : "Terrain Tiles";
-  const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: "none" });
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 256;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  // These are packed measurements. Canvas colour conversion and privacy noise can
+  // change even a valid tile by hundreds of metres or invalidate its alpha channel.
+  const bytes = await response.arrayBuffer();
+  const header = new DataView(bytes);
+  if (bytes.byteLength > 524288 || header.getUint32(16) !== 256 || header.getUint32(20) !== 256)
+    throw new Error("Invalid terrain dimensions");
+  const { data, channels, depth } = decode(bytes, { checkCrc: true });
+  if (depth !== 8 || (channels !== 3 && channels !== 4))
+    throw new Error("Invalid terrain encoding");
+  const heights = new Float32Array(256 * 256);
+  for (let i = 0, p = 0; i < heights.length; i++, p += channels) {
+    heights[i] =
+      channels === 4 && data[p + 3] !== 255
+        ? NaN
+        : (terrainHeight(data[p], data[p + 1], data[p + 2]) ?? NaN);
+  }
+  return { heights, srtm: response.headers.get("X-Elevation-Source") === "SRTM" };
+}
+
+// Share in-flight requests between the 2D readout and 3D view. Each request has
+// its own deadline so unmounting one consumer cannot cancel the other's data.
+const recent = new Map<string, ReturnType<typeof loadTile>>();
+function tile(url: string) {
+  const existing = recent.get(url);
+  if (existing) return existing;
+  const task = loadTile(url).catch((error) => {
+    if (recent.get(url) === task) recent.delete(url);
+    throw error;
+  });
+  if (recent.size >= 16) recent.delete(recent.keys().next().value!);
+  recent.set(url, task);
+  return task;
+}
+
+// Ignore isolated no-data pixels when interpolating the coarser grid.
+function blend(a: number, b: number, t: number) {
+  if (!Number.isFinite(a)) return b;
+  if (!Number.isFinite(b)) return a;
+  return a + (b - a) * t;
+}
+
+export async function elevationGrid(
+  west: number,
+  north: number,
+  width: number,
+  height: number,
+  signal: AbortSignal,
+) {
+  async function read(step: number) {
+    signal.throwIfAborted();
+    const left = gridPixel(west, step),
+      top = gridPixel(north, step);
+    const x0 = Math.floor(left / 256),
+      y0 = Math.floor(top / 256);
+    const x1 = Math.floor(Math.ceil(gridPixel(west + width - 1, step)) / 256);
+    const y1 = Math.floor(Math.ceil(gridPixel(north + height - 1, step)) / 256);
+    const columns = x1 - x0 + 1;
+    const requests = [];
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++)
+        requests.push(
+          tile(step === 1 ? `/terrain/${x}/${y}` : `/relief/${backupZoom}/${x}/${y}.png`),
+        );
+    const tiles = await Promise.all(requests);
+    signal.throwIfAborted();
+    function at(x: number, y: number) {
+      const index = (Math.floor(y / 256) - y0) * columns + Math.floor(x / 256) - x0;
+      return tiles[index].heights[(y % 256) * 256 + (x % 256)];
+    }
+    const heights = new Float32Array(width * height);
+    for (let row = 0; row < height; row++)
+      for (let col = 0; col < width; col++) {
+        const px = left + col / step,
+          py = top + row / step;
+        const x = Math.floor(px),
+          y = Math.floor(py);
+        const h =
+          step === 1
+            ? at(x, y)
+            : blend(
+                blend(at(x, y), at(x + 1, y), px - x),
+                blend(at(x, y + 1), at(x + 1, y + 1), px - x),
+                py - y,
+              );
+        if (!Number.isFinite(h)) throw new Error("Elevation missing");
+        heights[row * width + col] = h;
+      }
+    const source =
+      step !== 1
+        ? "USGS · coarse grid (~270 m)"
+        : tiles.every((t) => t.srtm)
+          ? "NASA SRTM"
+          : "Terrain Tiles";
+    return { heights, source };
+  }
   try {
-    if (!ctx || bitmap.width !== 256 || bitmap.height !== 256)
-      throw new Error("Invalid terrain tile");
-    ctx.drawImage(bitmap, 0, 0);
-    return { source, ctx };
-  } finally {
-    bitmap.close();
+    return await read(1);
+  } catch {
+    // Use one resolution across the whole view to avoid seams along failed tiles.
+    return read(backupStep);
   }
 }
 
 export async function terrainPatch(lat: number, lon: number, signal: AbortSignal) {
   const frame = terrainFrame(lat, lon);
-  const { west, north } = frame;
-  const heights = new Float32Array(side * side);
-  const tasks: Promise<void>[] = [];
-  let source = "NASA SRTM";
-  async function fill(x: number, y: number) {
-    const tile = await elevationTile(x, y, signal);
-    if (tile.source !== "NASA SRTM") source = tile.source;
-    const left = Math.max(west, x * 256),
-      top = Math.max(north, y * 256);
-    const width = Math.min(west + side, (x + 1) * 256) - left,
-      height = Math.min(north + side, (y + 1) * 256) - top;
-    const rgba = tile.ctx.getImageData(left - x * 256, top - y * 256, width, height).data;
-    for (let r = 0; r < height; r++)
-      for (let c = 0; c < width; c++) {
-        const i = 4 * (r * width + c);
-        const h = terrainHeight(rgba[i], rgba[i + 1], rgba[i + 2]);
-        if (h == null || rgba[i + 3] !== 255) throw new Error("Elevation missing");
-        heights[(top - north + r) * side + left - west + c] = h;
-      }
-  }
-  for (let y = Math.floor(north / 256); y <= Math.floor((north + side - 1) / 256); y++)
-    for (let x = Math.floor(west / 256); x <= Math.floor((west + side - 1) / 256); x++)
-      tasks.push(fill(x, y));
-  await Promise.all(tasks);
-  return { frame, heights, source };
+  return { frame, ...(await elevationGrid(frame.west, frame.north, side, side, signal)) };
 }
 export type TerrainPatch = Awaited<ReturnType<typeof terrainPatch>>;

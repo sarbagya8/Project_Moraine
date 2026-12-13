@@ -17,6 +17,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const { registerPush, notifyResponders, testPush, pushSettings, removePush, pushSubscription } =
   jiti("../src/lib/responder-push.ts");
+const { notificationCheck } = jiti("../src/lib/sentinel-server.ts");
 
 function subscription(index) {
   return {
@@ -24,6 +25,35 @@ function subscription(index) {
     keys: { p256dh: generateVAPIDKeys().publicKey, auth: randomBytes(16).toString("base64url") },
   };
 }
+
+test("alert health distinguishes an empty roster, a missed SOS, and a current enrollment", async (t) => {
+  const prior = { ...process.env };
+  const { db, pushReports } = simulation();
+  db.listen(0, "127.0.0.1");
+  await once(db, "listening");
+  t.after(() => {
+    process.env = prior;
+    db.closeAllConnections();
+    db.close();
+  });
+  const url = "http://127.0.0.1:" + db.address().port;
+  Object.assign(process.env, qaEnv, { DEMO_MODE: "false", NEXT_PUBLIC_SUPABASE_URL: url });
+  const supabase = createClient(url, "fixture");
+  const empty = await notificationCheck();
+  assert.equal(empty.status, "unverified");
+  assert.match(empty.detail, /No browser is enrolled/);
+  const event = randomUUID();
+  await notifyResponders(supabase, event);
+  const missed = await notificationCheck();
+  assert.equal(missed.status, "warning");
+  assert.match(missed.detail, /no enrolled browser/);
+  await registerPush(supabase, subscription(1), Math.floor(Date.now() / 1000) + 3600);
+  const enrolled = await notificationCheck();
+  assert.equal(enrolled.status, "warning");
+  assert.match(enrolled.detail, /One browser is enrolled/);
+  pushReports.get(event).created_at = new Date(Date.now() - 73 * 3600000).toISOString();
+  assert.equal((await notificationCheck()).status, "healthy");
+});
 
 test("Push accepts browser services and rejects arbitrary endpoints and invalid P-256 keys", () => {
   const sub = subscription(1);

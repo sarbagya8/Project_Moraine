@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { appOrigin } from "@/lib/app-origin";
 import "@fontsource-variable/manrope/index.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
 import "./globals.css";
@@ -6,7 +7,7 @@ import "./field.css";
 import "./operations.css";
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"),
+  metadataBase: new URL(appOrigin()),
   title: {
     default: "MORAINE | Trekker Safety & Emergency Response",
     template: "%s | MORAINE",

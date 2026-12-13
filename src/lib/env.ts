@@ -1,4 +1,5 @@
 import "server-only";
+import { appOrigin } from "./app-origin";
 import { isValidScryptPasswordHash } from "./auth-protocol";
 import { whatsappConfigurationReady } from "./whatsapp-protocol";
 
@@ -14,27 +15,13 @@ function boundedNumber(
   return Number.isFinite(parsed) ? Math.min(maximum, Math.max(minimum, parsed)) : fallback;
 }
 
-function publicAppUrl() {
-  const candidate = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (!candidate) return "http://localhost:3000";
-
-  try {
-    const url = new URL(candidate);
-    return ["http:", "https:"].includes(url.protocol)
-      ? url.toString().replace(/\/$/, "")
-      : "http://localhost:3000";
-  } catch {
-    return "http://localhost:3000";
-  }
-}
-
 function value(name: string) {
   return process.env[name]?.trim() || "";
 }
 
 export const env = {
   get appUrl() {
-    return publicAppUrl();
+    return appOrigin();
   },
   get demoMode() {
     return isTrue(process.env.DEMO_MODE);

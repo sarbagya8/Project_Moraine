@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { usePortal } from "@/components/shared/use-portal";
 import { portalRequest } from "@/lib/portal-api";
@@ -11,6 +12,7 @@ type History = {
   lastSuccess: string | null;
   configured: boolean;
   notifications: CheckStatus;
+  notificationDetail: string;
 };
 function State({ value }: { value?: CheckStatus }) {
   return (
@@ -121,10 +123,18 @@ export default function Health() {
               </dd>
             </div>
           </dl>
-          <p className="muted">
-            Check the GitHub Actions run history for schedule and outage reports. The alert check
-            covers active subscriptions and recent requests. It cannot confirm delivery to a device.
-          </p>
+          {data && (
+            <p className={data.notifications === "warning" ? "inline-warning" : "muted"}>
+              {data.notificationDetail}{" "}
+              <Link className="text-link" href="/responder/notifications">
+                Manage and test alerts
+              </Link>
+            </p>
+          )}
+          <p className="muted">The check cannot confirm delivery to a device.</p>
+          {review?.checks.authentication === "unconfigured" && (
+            <p className="muted">The sign-in check needs a dedicated monitor account.</p>
+          )}
         </section>
       </div>
       <section className="panel">

@@ -17,7 +17,9 @@ To rebuild, download and verify the Nepal PBF against the provider checksum. Run
 
 The elevation reader uses [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) and the [Terrarium encoding](https://github.com/tilezen/joerd/blob/master/docs/formats.md). The app reads the [source metadata](https://github.com/tilezen/joerd/blob/master/docs/data-sources.md) and labels tiles derived entirely from [NASA SRTM](https://www.jpl.nasa.gov/missions/shuttle-radar-topography-mission-srtm/). Other sources use the generic Terrain Tiles label. See [attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md). The server requests a zoom 12 tile by column and row. The browser samples the elevation grid at approximately 34 m spacing in Nepal. The cross-section follows a latitude or longitude through the selected pixel. Resolution, interpolation and steep terrain can produce considerable differences from summit or instrument readings.
 
-The 3D view uses [Three.js](https://threejs.org/docs/) and [OrbitControls](https://threejs.org/docs/pages/OrbitControls.html). The mesh samples 241 × 241 Terrain Tiles grid points with local metric spacing and no vertical exaggeration. Colors indicate relief. They do not represent measured vegetation, current snow cover or trail conditions. The browser computes each marker position against the same triangles used to render the mesh. The model requests up to four elevation tiles. Elevation requests omit raw coordinates, user identifiers and readings.
+The [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) backup in `public/relief/9` was retrieved on 13 December 2026. SRTM and GMTED2010 data courtesy of the U.S. Geological Survey. These zoom 9 Terrarium PNGs cover the supported area and the edges of the 3D view. If detailed data fails, the browser interpolates adjacent valid samples from this coarser grid at about 270 m spacing. It labels that estimate separately. To refresh the backup, run `node scripts/relief-tiles.mjs`, review the source credits and run the terrain tests.
+
+The 3D view uses [Three.js](https://threejs.org/docs/) and [OrbitControls](https://threejs.org/docs/pages/OrbitControls.html). The mesh uses 241 × 241 vertices with local metric spacing and no vertical exaggeration. Colors indicate relief. They do not represent measured vegetation, current snow cover or trail conditions. WebGL and software rendering share the same triangles, camera and marker positions. The model requests up to four elevation tiles per resolution. Elevation requests omit raw coordinates, user identifiers and readings.
 
 The terrain layer uses [OpenTopoMap](https://services.opentopomap.org/about). Map data © OpenStreetMap contributors, SRTM and Sonny. Map rendering © OpenTopoMap under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). Preserve those credits when displaying screenshots or video containing the layer. Map and photo rights are separate from the application code.
 
@@ -29,7 +31,7 @@ The [bundled notices](THIRD_PARTY_LICENSES.txt) retain license text from install
 
 | Package | Distributed license |
 | --- | --- |
-| Next.js, React, React DOM, Supabase JS, Tailwind CSS, Zod, Recharts, jose, Three.js | MIT |
+| Next.js, React, React DOM, Supabase JS, Tailwind CSS, Zod, Recharts, jose, Three.js, fast-png, fflate, iobuffer | MIT |
 | web-push | Mozilla Public License 2.0, server-side Web Push |
 | server-only | MIT, React project |
 | Leaflet | BSD 2-Clause |

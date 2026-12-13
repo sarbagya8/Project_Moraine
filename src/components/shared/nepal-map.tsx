@@ -1,16 +1,9 @@
-import { elevationTile } from "./elevation";
+import { elevationGrid } from "./elevation";
 import L from "leaflet";
 import { useEffect, useMemo, useState } from "react";
 import { Marker, Polyline, useMap, useMapEvents } from "react-leaflet";
 import { ArrowUpRight, Check, Copy, Mountain, Route, Search, X } from "lucide-react";
-import {
-  decodeTrail,
-  distanceKm,
-  terrainHeight,
-  terrainTile,
-  type Place,
-  type Trail,
-} from "@/lib/terrain";
+import { decodeTrail, distanceKm, terrainTile, type Place, type Trail } from "@/lib/terrain";
 import "./nepal-map.css";
 
 const ranges = [
@@ -184,20 +177,18 @@ type Sample = {
 async function sample(lat: number, lon: number, signal: AbortSignal): Promise<Sample> {
   const tile = terrainTile(lat, lon);
   if (!tile) throw new Error();
-  const { source, ctx } = await elevationTile(tile.x, tile.y, signal);
   const across = Math.min(30, tile.col, 255 - tile.col);
   const along = Math.min(30, tile.row, 255 - tile.row);
   const vertical = along > across;
   const span = Math.max(across, along);
-  const row = vertical
-    ? ctx.getImageData(tile.col, tile.row - span, 1, 2 * span + 1).data
-    : ctx.getImageData(tile.col - span, tile.row, 2 * span + 1, 1).data;
-  const profile = [];
-  for (let i = 0; i < row.length; i += 4) {
-    const h = terrainHeight(row[i], row[i + 1], row[i + 2]);
-    if (h == null || row[i + 3] !== 255) throw new Error();
-    profile.push(h);
-  }
+  const { source, heights } = await elevationGrid(
+    tile.x * 256 + tile.col - (vertical ? 0 : span),
+    tile.y * 256 + tile.row - (vertical ? span : 0),
+    vertical ? 1 : 2 * span + 1,
+    vertical ? 2 * span + 1 : 1,
+    signal,
+  );
+  const profile = Array.from(heights, Math.round);
   return {
     height: profile[span],
     source,
@@ -213,7 +204,9 @@ function Ground({ place, chart }: { place: Place; chart: boolean }) {
   useEffect(() => {
     const cancel = new AbortController();
     sample(lat, lon, cancel.signal)
-      .then(setData)
+      .then((sample) => {
+        if (!cancel.signal.aborted) setData(sample);
+      })
       .catch(() => {
         if (!cancel.signal.aborted) setData(null);
       });

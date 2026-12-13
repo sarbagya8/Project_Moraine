@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { decodeTrail, groundCoordinates, groundAt, radius, side, type Trail } from "@/lib/terrain";
 import type { TerrainPatch } from "./elevation";
+import { canvasRelief } from "./canvas-relief";
 
 type Position = [number, number];
 type Marker = { latitude: number; longitude: number; accuracyMeters?: number | null };
@@ -62,6 +63,29 @@ function landscape({ heights, frame }: TerrainPatch) {
   return new THREE.Mesh(mesh, material);
 }
 
+function webGL(scene: THREE.Scene, lost: () => void) {
+  const canvas = document.createElement("canvas");
+  const options = { alpha: true, antialias: true, powerPreference: "low-power" } as const;
+  const context = canvas.getContext("webgl2", options) as WebGL2RenderingContext | null;
+  if (!context) return null;
+  const renderer = new THREE.WebGLRenderer({ ...options, canvas, context });
+  renderer.setPixelRatio(Math.min(1.65, window.devicePixelRatio));
+  renderer.debug.onShaderError = () => {
+    throw new Error("Terrain shader failed");
+  };
+  canvas.addEventListener("webglcontextlost", lost);
+  return {
+    canvas,
+    setSize: (w: number, h: number) => renderer.setSize(w, h, false),
+    render: (camera: THREE.PerspectiveCamera) => renderer.render(scene, camera),
+    dispose() {
+      canvas.removeEventListener("webglcontextlost", lost);
+      renderer.dispose();
+      if (!context.isContextLost()) renderer.forceContextLoss();
+    },
+  };
+}
+
 export function makeScene(
   host: HTMLDivElement,
   labels: HTMLDivElement,
@@ -70,23 +94,22 @@ export function makeScene(
 ) {
   const { frame, heights } = patch;
   const scene = new THREE.Scene();
-  const renderer = new THREE.WebGLRenderer({
-    alpha: true,
-    antialias: true,
-    powerPreference: "low-power",
-  });
-  const canvas = renderer.domElement;
-  const lost = (e: Event) => {
-    e.preventDefault();
-    onLost();
-  };
-  canvas.addEventListener("webglcontextlost", lost);
-  host.appendChild(canvas);
-  renderer.setPixelRatio(Math.min(1.65, window.devicePixelRatio));
   const mountain = landscape(patch);
   scene.add(mountain);
+  const layers = new THREE.Group<THREE.Object3DEventMap>();
+  scene.add(layers);
+  const software = () => canvasRelief(mountain.geometry, layers);
+  let gpu;
+  try {
+    gpu = webGL(scene, lost);
+  } catch {
+    // Some browsers throw during context creation instead of returning null.
+  }
+  let renderer: ReturnType<typeof software> & { dispose?: () => void } = gpu ?? software();
+  host.appendChild(renderer.canvas);
   const camera = new THREE.PerspectiveCamera(43, 1, 4, 50000);
-  const controls = new OrbitControls(camera, canvas);
+  // Keep controls and raycasting on the host so changing canvases preserves the view.
+  const controls = new OrbitControls(camera, host);
   const extent = radius * 2 * frame.scale;
   const home = new THREE.Vector3(0, heights[side * radius + radius], 0);
   const direction = new THREE.Vector3(0.32, 0.86, 1).normalize();
@@ -97,8 +120,6 @@ export function makeScene(
   controls.screenSpacePanning = false;
   controls.zoomSpeed = 1.08;
   controls.rotateSpeed = 0.82;
-  const layers = new THREE.Group<THREE.Object3DEventMap>();
-  scene.add(layers);
   const markers: THREE.Vector3[] = [];
   const projected = new THREE.Vector3();
   const sample = host.parentElement?.querySelector<HTMLElement>(".terrain-sample");
@@ -113,7 +134,7 @@ export function makeScene(
   function inspect(event: PointerEvent) {
     if (!down || down.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) > 4 || !sample)
       return;
-    const rect = canvas.getBoundingClientRect();
+    const rect = host.getBoundingClientRect();
     const ray = new THREE.Raycaster();
     ray.setFromCamera(
       new THREE.Vector2(
@@ -138,15 +159,32 @@ export function makeScene(
     }
     draw();
   }
-  canvas.addEventListener("pointerdown", start);
-  canvas.addEventListener("pointerup", inspect);
+  host.addEventListener("pointerdown", start);
+  host.addEventListener("pointerup", inspect);
   function place(x: number, z: number, h = 0) {
     const y = groundAt(heights, x, z);
     if (y == null) return null;
     return new THREE.Vector3((x - radius) * frame.scale, y + h, (z - radius) * frame.scale);
   }
+  function lost() {
+    if (!renderer.dispose) return;
+    try {
+      renderer.dispose();
+      renderer = software();
+      host.replaceChildren(renderer.canvas);
+      resize();
+    } catch {
+      onLost();
+    }
+  }
   function draw() {
-    renderer.render(scene, camera);
+    try {
+      renderer.render(camera);
+    } catch (error) {
+      if (!renderer.dispose) throw error;
+      lost();
+      return;
+    }
     markers.forEach((point, i) => {
       const node = labels.children[i] as HTMLElement | undefined;
       if (!node) return;
@@ -202,7 +240,7 @@ export function makeScene(
     if (!host.clientWidth || !host.clientHeight) return;
     camera.aspect = host.clientWidth / host.clientHeight;
     camera.updateProjectionMatrix();
-    renderer.setSize(host.clientWidth, host.clientHeight, false);
+    renderer.setSize(host.clientWidth, host.clientHeight);
     draw();
   }
   function clear() {
@@ -278,27 +316,27 @@ export function makeScene(
     }
     draw();
   }
-  resize();
-  reset();
   const observer = new ResizeObserver(resize);
-  observer.observe(host);
-  controls.addEventListener("change", draw);
-  return {
-    plot,
-    action,
-    dispose() {
-      observer.disconnect();
-      controls.removeEventListener("change", draw);
-      controls.dispose();
-      clear();
-      mountain.geometry.dispose();
-      mountain.material.dispose();
-      canvas.removeEventListener("webglcontextlost", lost);
-      canvas.removeEventListener("pointerdown", start);
-      canvas.removeEventListener("pointerup", inspect);
-      renderer.dispose();
-      renderer.forceContextLoss();
-      canvas.remove();
-    },
-  };
+  function dispose() {
+    observer.disconnect();
+    controls.removeEventListener("change", draw);
+    controls.dispose();
+    clear();
+    mountain.geometry.dispose();
+    mountain.material.dispose();
+    host.removeEventListener("pointerdown", start);
+    host.removeEventListener("pointerup", inspect);
+    renderer.dispose?.();
+    renderer.canvas.remove();
+  }
+  try {
+    resize();
+    reset();
+    observer.observe(host);
+    controls.addEventListener("change", draw);
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+  return { plot, action, dispose };
 }

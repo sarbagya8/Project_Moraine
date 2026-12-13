@@ -28,7 +28,9 @@ On a computer, use the wheel over a map to zoom. On touch screens, swipe past an
 
 Use **3D** for a Nepal position or public landmark. Drag to orbit, pinch or scroll to zoom and tap the surface to inspect an estimated height. Use the arrows to rotate or tilt, the compass to reset and **2D** to return. The view covers about 8 km across. The orange lines are mapped trails, cyan lines join recorded fixes up to five minutes apart and the yellow ring represents reported horizontal accuracy when available. A small ring may be hidden beneath the marker at low zoom.
 
-3D pins project the reported coordinates onto the model. A pin can remain visible over an intervening ridge. Check the capture time, reported accuracy and surrounding terrain in 2D. These positions are estimates. WebGL, network coverage and terrain data may be unavailable. The public map never receives personal fixes.
+3D pins project the reported coordinates onto the model. A pin can remain visible over an intervening ridge. Check the capture time, reported accuracy and surrounding terrain in 2D. These positions are estimates. The public map never receives personal fixes.
+
+If WebGL 2 is unavailable or stops working, 3D switches to software rendering. If a detailed tile fails, the app loads a **coarse grid** with about 270 m between samples. Small features and summit heights may differ considerably. The backup still requires access to the app or previously loaded data.
 
 ## Local development
 

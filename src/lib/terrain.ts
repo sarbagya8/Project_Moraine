@@ -8,8 +8,16 @@ export type Place = [
 ];
 export type Trail = [west: number, south: number, east: number, north: number, line: string];
 
+const coverage = { west: 80, east: 88.4, north: 30.6, south: 26.25 };
+
 export function terrainTile(lat: number, lon: number) {
-  if (!(lat >= 26.25 && lat <= 30.6 && lon >= 80 && lon <= 88.4)) return null;
+  if (!(
+    lat >= coverage.south &&
+    lat <= coverage.north &&
+    lon >= coverage.west &&
+    lon <= coverage.east
+  ))
+    return null;
   const [px, py] = worldPixel(lat, lon);
   const x = px / 256,
     y = py / 256;
@@ -69,6 +77,27 @@ export function worldPixel(lat: number, lon: number) {
 
 export const side = 241;
 export const radius = (side - 1) / 2;
+export const backupZoom = 9;
+export const backupStep = 2 ** (12 - backupZoom);
+
+// Pixel centres, not corners, must line up between the two zoom levels.
+export function gridPixel(pixel: number, step: number) {
+  return (pixel + 0.5) / step - 0.5;
+}
+
+export function terrainTileBounds(step: number) {
+  const nw = terrainFrame(coverage.north, coverage.west);
+  const se = terrainFrame(coverage.south, coverage.east);
+  const first = (p: number) => Math.floor(gridPixel(p, step) / 256);
+  const last = (p: number) => Math.floor(Math.ceil(gridPixel(p + side - 1, step)) / 256);
+  return {
+    west: first(nw.west),
+    north: first(nw.north),
+    east: last(se.west),
+    south: last(se.north),
+  };
+}
+
 export function terrainFrame(lat: number, lon: number) {
   const [x, y] = worldPixel(lat, lon);
   const west = Math.floor(x) - radius,

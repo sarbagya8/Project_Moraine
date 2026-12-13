@@ -251,11 +251,33 @@ try {
   if (tiles) await page.getByText("NASA SRTM estimate").waitFor({ timeout: 18000 });
   assert.equal(await page.locator(".geo .pin").count(), 0);
   await capture("nepal");
-  if (tiles) {
+  for (const software of [false, true]) {
+    if (software) {
+      await page.evaluate(() => {
+        const original = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+          return kind === "webgl2" ? null : original.call(this, kind, ...args);
+        };
+      });
+    }
     await button("Explore 3D terrain").click();
     await page.locator(".relief-details").waitFor({ timeout: 25000 });
     await page.locator(".relief-pin.primary").waitFor();
-    assert.match(await page.locator(".relief-details").innerText(), /NASA SRTM/);
+    assert.match(
+      await page.locator(".relief-details").innerText(),
+      tiles ? /NASA SRTM/ : /coarse grid/,
+    );
+    const canvas = page.locator(".relief canvas");
+    assert.equal(await canvas.count(), 1);
+    if (software) {
+      const coverage = await canvas.evaluate((c) => {
+        const pixels = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        let opaque = 0;
+        for (let i = 3; i < pixels.length; i += 4) if (pixels[i] === 255) opaque++;
+        return opaque / (c.width * c.height);
+      });
+      assert.ok(coverage > 0.1, "Expected visible terrain without WebGL");
+    }
     const orientation = () => page.locator(".north-pointer").evaluate((n) => n.style.transform);
     const start = await orientation();
     await button("Rotate right").click();
@@ -270,16 +292,36 @@ try {
     await page.locator(".terrain-sample").waitFor();
     await button("Reset camera").click();
     await page.locator(".terrain-sample").waitFor({ state: "hidden" });
-    await capture("relief");
+    if (!software) {
+      await capture("relief");
+      if (await canvas.getAttribute("data-engine")) {
+        await canvas.evaluate((c) =>
+          c.getContext("webgl2").getExtension("WEBGL_lose_context").loseContext(),
+        );
+        await page.locator(".relief canvas:not([data-engine])").waitFor();
+        await button("Rotate left").click();
+        assert.notEqual(await orientation(), start);
+      }
+    }
     await button("Return to 2D").click();
-    console.log("3D terrain selection, rotation, zoom containment and reset passed");
-  } else {
-    await button("Explore 3D terrain").click();
-    await page.getByText("3D terrain unavailable").waitFor();
-    await button("Return to 2D").click();
+    await canvas.waitFor({ state: "detached" });
   }
+  console.log(
+    "3D terrain, software rendering, repeated switching, sampling and camera controls passed",
+  );
   await button("Annapurna").click();
   await page.getByRole("heading", { name: "Annapurna I", exact: true }).waitFor();
+  if (!tiles) {
+    const noBackup = (route) => route.abort();
+    await page.route("**/relief/**", noBackup);
+    await button("Manaslu").click();
+    await button("Explore 3D terrain").click();
+    await page.getByText(/load elevation data/).waitFor();
+    await page.unroute("**/relief/**", noBackup);
+    await button("Try again").click();
+    await page.locator(".relief-details").waitFor();
+    await button("Return to 2D").click();
+  }
   const lookup = page.getByRole("searchbox", { name: "Search Nepal" });
   await lookup.fill("नाम्चे");
   await lookup.press("Enter");
@@ -533,6 +575,11 @@ try {
   await show("/responder/health", ".page-heading");
   await button("Run check now").click();
   await page.getByText(/Review recorded/).waitFor();
+  await page.getByText(/Demo mode simulates notifications/).waitFor();
+  assert.equal(
+    await page.getByRole("link", { name: "Manage and test alerts" }).getAttribute("href"),
+    "/responder/notifications",
+  );
   await capture("health");
   cases = true;
   for (const [name, path, selector] of [
@@ -554,6 +601,9 @@ try {
       await page.addInitScript(() => {
         Object.defineProperty(Notification, "permission", { get: () => "granted" });
         Notification.requestPermission = async () => "granted";
+        Object.defineProperty(navigator.serviceWorker, "ready", {
+          get: () => new Promise(() => {}),
+        });
       });
     tiles = name === "map" && originalTiles;
     await show(path, selector);
@@ -571,8 +621,22 @@ try {
       assert.equal((await api("/api/authority/push", { action: "test" })).status(), 403);
       await page.evaluate((publicKey) => {
         let subscription;
+        let attempts = 0;
         PushManager.prototype.getSubscription = async () => subscription;
         PushManager.prototype.subscribe = async (options) => {
+          if (++attempts === 1)
+            throw new DOMException("Registration failed - permission denied", "AbortError");
+          if (attempts === 2) {
+            subscription = {
+              options: { applicationServerKey: new ArrayBuffer(65) },
+              unsubscribe: async () => {
+                subscription = null;
+                return true;
+              },
+            };
+            throw new DOMException("Application server key changed", "InvalidStateError");
+          }
+          if (subscription) throw new Error("Previous key still registered");
           const sub = {
             endpoint: "https://fcm.googleapis.com/fcm/send/qa",
             keys: { p256dh: publicKey, auth: "AAAAAAAAAAAAAAAAAAAAAA" },
@@ -590,6 +654,9 @@ try {
         };
       }, generateVAPIDKeys().publicKey);
       await subscribe.click();
+      await page.getByText(/push registration failed|Brave allowed notifications/).waitFor();
+      assert.equal(subscriptions.size, 0);
+      await subscribe.click();
       await button("Send test to this device").click();
       await page.getByText(/Demo mode simulated this test/).waitFor();
       assert.equal(subscriptions.size, 1);
@@ -598,7 +665,7 @@ try {
       assert.equal(subscriptions.size, 0);
       console.log("Responder-only push enrollment, simulated test and revocation passed");
     }
-    if (name === "map" && tiles) {
+    if (name === "map") {
       await button("Explore 3D terrain").click();
       await page.locator(".relief-details").waitFor({ timeout: 25000 });
       assert.match(await page.locator(".relief-details").innerText(), /±/);

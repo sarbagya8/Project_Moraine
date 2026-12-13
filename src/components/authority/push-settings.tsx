@@ -2,7 +2,7 @@
 
 import { Bell, BellRing, Smartphone } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { pushSummary } from "@/lib/delivery";
 import { portalRequest, PortalApiError } from "@/lib/portal-api";
 import { formatTime } from "../shared/portal-ui";
@@ -50,58 +50,143 @@ export async function unsubscribeBrowser() {
   await existing?.unsubscribe();
 }
 
-async function subscribe(publicKey: string) {
-  const permission = await Notification.requestPermission();
-  if (permission !== "granted") return null;
-  await navigator.serviceWorker.register("/responder-alerts.js", { scope, updateViaCache: "none" });
-  const registration = await navigator.serviceWorker.ready;
-  const key = Uint8Array.from(atob(publicKey.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
+function withDeadline<T>(task: Promise<T>, ms: number) {
+  let timer: number | undefined;
+  return Promise.race([
+    task,
+    new Promise<never>((_, reject) => {
+      timer = window.setTimeout(() => reject(new Error("Alert service timed out")), ms);
+    }),
+  ]).finally(() => window.clearTimeout(timer));
+}
+
+async function prepareWorker() {
+  const registration = await navigator.serviceWorker.register("/responder-alerts.js", {
+    scope,
+    updateViaCache: "none",
+  });
+  if (registration.scope !== new URL(scope, location.origin).href || !registration.pushManager)
+    throw new Error("Responder worker unavailable");
+  // A client-side navigation can start outside /responder/. Wait for this
+  // registration, not the worker that happens to control the current document.
+  const worker = registration.active ?? registration.waiting ?? registration.installing;
+  if (!worker) throw new Error("Missing responder worker");
+  if (worker.state !== "activated") {
+    await new Promise<void>((resolve, reject) => {
+      const changed = () => {
+        if (worker.state === "activated") resolve();
+        else if (worker.state === "redundant") reject(new Error("Worker installation failed"));
+        else return;
+        worker.removeEventListener("statechange", changed);
+      };
+      worker.addEventListener("statechange", changed);
+      changed();
+    });
+  }
+  return registration;
+}
+
+function applicationKey(publicKey: string) {
+  return Uint8Array.from(atob(publicKey.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
     c.charCodeAt(0),
   );
-  const previous = await registration.pushManager.getSubscription();
-  if (previous) {
-    const previousKey = new Uint8Array(previous.options.applicationServerKey ?? new ArrayBuffer(0));
-    if (previousKey.length === key.length && previousKey.every((v, i) => v === key[i]))
-      return previous;
-    await previous.unsubscribe();
+}
+
+function matchesKey(subscription: PushSubscription, key: Uint8Array) {
+  const current = subscription.options.applicationServerKey;
+  if (!current) return true;
+  const bytes = new Uint8Array(current);
+  return bytes.length === key.length && bytes.every((v, i) => v === key[i]);
+}
+
+async function subscribe(worker: ServiceWorkerRegistration, publicKey: string) {
+  if (
+    Notification.permission !== "granted" &&
+    (await Notification.requestPermission()) !== "granted"
+  )
+    return null;
+  const key = applicationKey(publicKey);
+  const options = { userVisibleOnly: true, applicationServerKey: key };
+  try {
+    // A matching subscription is returned unchanged. Keep this call in the click gesture.
+    return await withDeadline(worker.pushManager.subscribe(options), 20000);
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === "InvalidStateError")) throw error;
+    const previous = await withDeadline(worker.pushManager.getSubscription(), 10000);
+    if (!previous || matchesKey(previous, key)) throw error;
+    await withDeadline(previous.unsubscribe(), 10000);
+    return withDeadline(worker.pushManager.subscribe(options), 20000);
   }
-  return registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+}
+
+function enrollmentError(error: unknown) {
+  if (error instanceof PortalApiError) return error.message;
+  if (limitation()) return "";
+  if (Notification.permission !== "granted")
+    return "Allow notifications for this site and try again in a regular browser window.";
+  if ("brave" in navigator)
+    return "Brave allowed notifications but could not register for push. In Brave settings, turn on Use Google services for push messaging, relaunch Brave and try again.";
+  if (error instanceof DOMException && error.name === "InvalidStateError")
+    return "The alert service is not ready. Reload this page and try again.";
+  return "Notifications are allowed, but push registration failed. Use a regular browser window, check your connection and try again.";
 }
 
 export function PushSettings({ history = false }: { history?: boolean }) {
   const [settings, setSettings] = useState<Settings>();
+  const worker = useRef<ServiceWorkerRegistration | null>(null);
+  const [workerFailed, setWorkerFailed] = useState(false);
   const [blocked, setBlocked] = useState("");
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
+  const revision = useRef(0);
 
   const refresh = useCallback(async () => {
+    const request = ++revision.current;
     const reason = limitation();
     setBlocked(reason);
     try {
       const info = await portalRequest<Settings>(endpoint);
+      if (request !== revision.current) return;
+      if (!reason && worker.current?.active?.state !== "activated") {
+        try {
+          const activeWorker = await withDeadline(prepareWorker(), 10000);
+          if (request !== revision.current) return;
+          worker.current = activeWorker;
+          setWorkerFailed(false);
+        } catch {
+          if (request !== revision.current) return;
+          setWorkerFailed(true);
+          setSettings(info);
+          setFailed(true);
+          return;
+        }
+      }
       const active =
         info.expiresAt &&
         !reason &&
         Notification.permission === "granted" &&
-        (await existingSubscription());
-      setEnabled(Boolean(active));
+        (await withDeadline(existingSubscription(), 10000));
+      if (request !== revision.current) return;
+      setEnabled(!!active && matchesKey(active, applicationKey(info.publicKey)));
       setSettings(info);
       setFailed(false);
     } catch {
-      setFailed(true);
+      if (request === revision.current) setFailed(true);
     }
   }, []);
 
   useEffect(() => {
     const first = window.setTimeout(refresh, 0);
-    window.addEventListener("focus", refresh);
-    return () => {
-      clearTimeout(first);
-      window.removeEventListener("focus", refresh);
-    };
+    return () => clearTimeout(first);
   }, [refresh]);
+
+  useEffect(() => {
+    if (busy) return;
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [refresh, busy]);
 
   useEffect(() => {
     if (!settings?.expiresAt) return;
@@ -117,11 +202,18 @@ export function PushSettings({ history = false }: { history?: boolean }) {
   }, [settings]);
 
   async function change(action: "enable" | "disable" | "test") {
+    const registration = worker.current;
     if (!settings || busy) return;
+    revision.current++;
     setBusy(true);
     setMessage("");
     try {
-      const subscription = action === "enable" ? await subscribe(settings.publicKey) : undefined;
+      const subscription =
+        action === "enable"
+          ? registration
+            ? await subscribe(registration, settings.publicKey)
+            : null
+          : undefined;
       if (subscription === null) {
         setBlocked(limitation());
         setMessage("Notifications stayed off. You can allow them later.");
@@ -131,22 +223,17 @@ export function PushSettings({ history = false }: { history?: boolean }) {
         method: "POST",
         body: JSON.stringify({ action, subscription }),
       });
-      if (action === "disable") await unsubscribeBrowser().catch(() => {});
+      if (action === "disable") await withDeadline(unsubscribeBrowser(), 10000).catch(() => {});
       if (action === "test")
         setMessage(
           result.status === "simulated"
             ? "Demo mode simulated this test. No notification was sent."
             : "The push service accepted the test. Check this device for a MORAINE notification.",
         );
-      await refresh();
     } catch (error) {
-      setMessage(
-        error instanceof PortalApiError
-          ? error.message
-          : "Could not connect this browser. Check notification permissions and try again.",
-      );
-      await refresh();
+      setMessage(enrollmentError(error));
     } finally {
+      await refresh();
       setBusy(false);
     }
   }
@@ -189,7 +276,9 @@ export function PushSettings({ history = false }: { history?: boolean }) {
         {blocked && <p className="inline-warning">{blocked}</p>}
         {failed ? (
           <p role="alert">
-            Could not verify alerts. Check your connection and sign in again if needed.
+            {workerFailed && !blocked
+              ? "Could not start the alert service. Allow site data and service workers, then retry."
+              : "Could not verify alerts. Check your connection and sign in again if needed."}
           </p>
         ) : null}
         <div className="push-actions">
